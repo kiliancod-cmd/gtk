@@ -160,6 +160,7 @@ func _block(bx: int, bz: int) -> void:
 		add_child(b)
 		b.setup(Vector3i(sxz.x, h, sxz.y), WALLS[rng.randi() % WALLS.size()],
 			GLASS[rng.randi() % GLASS.size()], ROOFS[rng.randi() % ROOFS.size()])
+		b.index = buildings.size()
 		buildings.append(b)
 		# Buildings on the north edge of the block can hold a shop facing the street
 		if not shop_done and lot.position.y == lz and rng.randf() < 0.55:
@@ -254,6 +255,7 @@ func _airfield() -> void:
 	hb.position = Vector3(425, 0, 30)
 	add_child(hb)
 	hb.setup(Vector3i(24, 10, 26), Color(0.6, 0.62, 0.6), Color(0.3, 0.4, 0.45), Color(0.45, 0.2, 0.2))
+	hb.index = buildings.size()
 	buildings.append(hb)
 	plane_spots = [
 		[Vector3(395, 0, 10), PI],

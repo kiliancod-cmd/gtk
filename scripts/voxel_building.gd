@@ -42,6 +42,7 @@ const FRAME_BUDGET_USEC := 7000
 static var _budget_frame := -1
 static var _budget_used := 0
 
+var index := -1           # position in city.buildings (the same on every computer)
 var sx := 2
 var sy := 2
 var sz := 2
@@ -449,6 +450,8 @@ func chip(hit_pos: Vector3, normal: Vector3) -> void:
 						palette[color_index(x, y, z)], normal * 3 + Vector3.UP * 2, 0.22)
 				_remove(x, y, z)
 				hit += 1
+	if hit > 0:
+		Net.voxel_op("c", index, hit_pos, normal)
 
 
 ## Check what was attached to the cells that were just emptied. From each

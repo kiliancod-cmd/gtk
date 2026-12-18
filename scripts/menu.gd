@@ -1,0 +1,194 @@
+extends Control
+## Start menu: play alone, host an online game, or join one.
+##
+## Skip the menu from the command line (handy for testing):
+##   godot --path . -- host name=Alice
+##   godot --path . -- join=100.101.102.103 name=Bob
+
+const SETTINGS := "user://settings.cfg"
+
+var name_e: LineEdit
+var addr_e: LineEdit
+var status_l: Label
+var buttons: Array[Button] = []
+var _waiting := 0.0
+
+
+func _ready() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	Net.status.connect(_on_status)
+	Net.joined.connect(_on_joined)
+	_build()
+	_load_settings()
+	_auto_start()
+
+
+func _build() -> void:
+	var bg := ColorRect.new()
+	bg.color = Color(0.13, 0.17, 0.24)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+
+	var box := VBoxContainer.new()
+	box.set_anchors_preset(Control.PRESET_CENTER)
+	box.custom_minimum_size = Vector2(620, 0)
+	box.position = Vector2(-310, -330)
+	box.add_theme_constant_override("separation", 14)
+	add_child(box)
+
+	var title := _label(box, 72, Color(1.0, 0.85, 0.3))
+	title.text = "CUBEBURG"
+	var sub := _label(box, 20, Color(0.8, 0.85, 0.95))
+	sub.text = "Online: up to 4 players. Uses Tailscale, or the same Wi-Fi."
+
+	_label(box, 20, Color.WHITE).text = "Your name"
+	name_e = LineEdit.new()
+	name_e.max_length = 16
+	name_e.placeholder_text = "Player"
+	name_e.add_theme_font_size_override("font_size", 24)
+	box.add_child(name_e)
+
+	var solo := _button(box, "Play solo")
+	solo.pressed.connect(_solo)
+	var host_b := _button(box, "Host an online game")
+	host_b.pressed.connect(_host)
+
+	_label(box, 20, Color.WHITE).text = "Join a friend: their Tailscale address (100.x.y.z)"
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	box.add_child(row)
+	addr_e = LineEdit.new()
+	addr_e.placeholder_text = "100.x.y.z"
+	addr_e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	addr_e.add_theme_font_size_override("font_size", 24)
+	addr_e.text_submitted.connect(func(_t): _join())
+	row.add_child(addr_e)
+	var join_b := _button(row, "Join")
+	join_b.custom_minimum_size.x = 140
+	join_b.pressed.connect(_join)
+
+	status_l = _label(box, 20, Color(1.0, 0.9, 0.6))
+	status_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status_l.custom_minimum_size = Vector2(620, 60)
+
+	var info := _label(box, 18, Color(0.7, 0.78, 0.9))
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var addr: Dictionary = Net.my_addresses()
+	if addr.tailscale.size() > 0:
+		info.text = "Your Tailscale address: %s\nIf you host, give this to your friends." % addr.tailscale[0]
+	else:
+		info.text = "Tailscale is not running on this computer. Install it from tailscale.com and sign in, " \
+			+ "or play with friends on the same Wi-Fi."
+		if addr.lan.size() > 0:
+			info.text += "\nYour Wi-Fi address: %s" % addr.lan[0]
+
+
+func _label(parent: Node, size: int, c: Color) -> Label:
+	var l := Label.new()
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", c)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	parent.add_child(l)
+	return l
+
+
+func _button(parent: Node, text: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.add_theme_font_size_override("font_size", 26)
+	b.custom_minimum_size.y = 54
+	parent.add_child(b)
+	buttons.append(b)
+	return b
+
+
+func _player_name() -> String:
+	var n := name_e.text.strip_edges()
+	return n if n != "" else "Player"
+
+
+func _solo() -> void:
+	_save_settings()
+	Net.leave()
+	get_tree().change_scene_to_file("res://main.tscn")
+
+
+func _host() -> void:
+	_save_settings()
+	var err := Net.host(_player_name())
+	if err != "":
+		status_l.text = err
+		return
+	get_tree().change_scene_to_file("res://main.tscn")
+
+
+func _join() -> void:
+	var a := addr_e.text.strip_edges()
+	if not a.is_valid_ip_address():
+		status_l.text = "Type the host's address, like 100.101.102.103"
+		return
+	_save_settings()
+	var err := Net.join(a, _player_name())
+	if err != "":
+		status_l.text = err
+		return
+	_waiting = 12.0
+	_lock(true)
+
+
+func _process(delta: float) -> void:
+	if _waiting > 0.0:
+		_waiting -= delta
+		if _waiting <= 0.0 and not Net.active:
+			Net.leave()
+			_on_status("No answer from %s. Check the address, that Tailscale is on for both of you, and that the host is in the game." % addr_e.text)
+
+
+func _lock(on: bool) -> void:
+	for b in buttons:
+		b.disabled = on
+
+
+func _on_status(text: String) -> void:
+	print("[menu] ", text)
+	status_l.text = text
+	if not text.begins_with("Connect"):
+		_waiting = 0.0
+		_lock(false)
+
+
+func _on_joined() -> void:
+	_waiting = 0.0
+	get_tree().change_scene_to_file("res://main.tscn")
+
+
+func _load_settings() -> void:
+	var cf := ConfigFile.new()
+	if cf.load(SETTINGS) == OK:
+		name_e.text = cf.get_value("player", "name", "")
+		addr_e.text = cf.get_value("player", "last_host", "")
+
+
+func _save_settings() -> void:
+	var cf := ConfigFile.new()
+	cf.set_value("player", "name", name_e.text.strip_edges())
+	cf.set_value("player", "last_host", addr_e.text.strip_edges())
+	cf.save(SETTINGS)
+
+
+func _auto_start() -> void:
+	var host := false
+	var join_ip := ""
+	for a in OS.get_cmdline_user_args():
+		if a == "host":
+			host = true
+		elif a.begins_with("join="):
+			join_ip = a.substr(5)
+		elif a.begins_with("name="):
+			name_e.text = a.substr(5)
+	if host:
+		_host.call_deferred()
+	elif join_ip != "":
+		addr_e.text = join_ip
+		_join.call_deferred()

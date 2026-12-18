@@ -26,6 +26,21 @@ A voxel open-world sandbox made with [Godot 4.8](https://godotengine.org). Steal
 
 **Flying:** Shift gives more power, Ctrl less. W pulls the nose up, S pushes it down, A/D bank left and right (let go and the wings level out), Q/E rudder; the mouse steers too. Left click fires rockets. Give it full power on the runway, then hold W to take off. Press F in the air to bail out with a parachute.
 
+## Playing online (up to 4 players)
+
+The game has a start menu: **Play solo**, **Host an online game**, or **Join** a friend.
+
+It is made for [Tailscale](https://tailscale.com), which puts your computers on one private network, so nobody has to open ports on their router:
+
+1. Everybody installs Tailscale and signs in. The host shares their device with the others in the Tailscale admin page, or invites them to the same tailnet.
+2. Everybody needs this game (this repository) and Godot 4.8.
+3. The host clicks **Host an online game**. The menu and the top of the screen show the host's Tailscale address (100.x.y.z).
+4. Friends type that address and click **Join**.
+
+The first time you host, Windows asks whether Godot may use the network: allow it, or friends cannot connect. On the same Wi-Fi it also works without Tailscale, using the host's Wi-Fi address.
+
+What is shared: every player (in their own colour, with a name tag and a marker on the minimap), the cars and planes they use, shots, rockets, explosions and all building damage. You can shoot and run over each other. Pedestrians, traffic and police are separate for each player, and so are money and wanted level.
+
 ## What's in it
 
 - **Destructible city:** every building is made of half-metre voxels. Bullets chip small bites out of them, rockets blast holes, and fast cars smash through walls. Cut through a building's base and everything above breaks off and falls.
@@ -54,8 +69,12 @@ scripts/camera_rig.gd third-person / chase camera
 scripts/hud.gd        HUD, minimap, messages
 scripts/sfx.gd        sound effects synthesized in code, and playback
 scripts/store.gd      walk-in shops and clerk hold-ups
+scripts/net.gd        online play: hosting, joining, keeping players in sync
+scripts/remote_player.gd  other players as seen on your screen
+scripts/menu.gd       start menu (menu.tscn is the first scene)
 tests/smoke.tscn      automated test that plays through the main features
 tests/perf.tscn       timing check: load time and the cost of explosions and collapses
+tests/net_test.gd     online test: a host and clients on one computer (commands at the top of the file)
 ```
 
 Run the automated test from a terminal:

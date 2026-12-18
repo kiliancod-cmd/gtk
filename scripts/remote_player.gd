@@ -1,0 +1,126 @@
+extends AnimatableBody3D
+## Another player in an online game, as seen on this computer. It follows
+## the positions their game sends. Shooting it hurts them on their screen.
+
+const Humanoid = preload("res://scripts/humanoid.gd")
+const MAP_LAYER := 1 << 10     # only the minimap camera renders this layer
+
+var peer := 0
+var player_name := ""
+var slot := 0
+var vkey := ""
+var dead := false
+var health := 100.0
+var model: Node3D
+var shape: CollisionShape3D
+var tag: Label3D
+var marker: MeshInstance3D
+var chute: Node3D
+var _target := Vector3.ZERO
+var _yaw := 0.0
+var _speed := 0.0
+var _has := false
+var _hit_cd := 0.0
+var _was_dead := false
+
+
+func _ready() -> void:
+	add_to_group("remote_player")
+	collision_layer = Game.L_CHAR
+	collision_mask = 0
+	sync_to_physics = false
+	shape = CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.35
+	cap.height = 1.8
+	shape.shape = cap
+	shape.position.y = 0.9
+	add_child(shape)
+	tag = Label3D.new()
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.no_depth_test = true
+	tag.fixed_size = true
+	tag.pixel_size = 0.0009
+	tag.font_size = 28
+	tag.outline_size = 8
+	tag.position.y = 2.35
+	add_child(tag)
+	chute = Node3D.new()
+	add_child(chute)
+	Game.box(Vector3(3.2, 0.3, 2.2), Vector3(0, 4.2, 0), Color(0.95, 0.4, 0.15), chute)
+	chute.visible = false
+
+
+func set_info(n: String, s: int) -> void:
+	player_name = n
+	slot = s
+	var c: Color = Net.SLOT_COLORS[s % Net.SLOT_COLORS.size()]
+	if model == null:
+		model = Humanoid.new()
+		add_child(model)
+		model.build(c, Color(0.2, 0.24, 0.38), Color(0.93, 0.74, 0.58), Color(0.22, 0.13, 0.08))
+		model.set_gun(true)
+		model.step.connect(_on_step)
+		marker = Game.box(Vector3(7, 0.5, 7), Vector3(0, 40, 0), c, self, true)
+		marker.layers = MAP_LAYER
+	tag.text = n
+	tag.modulate = c.lightened(0.35)
+
+
+func net_update(pos: Vector3, yaw: float, spd: float, flags: int, key: String, hp: float) -> void:
+	_target = pos
+	_yaw = yaw
+	_speed = spd
+	if not _has:
+		global_position = pos
+		_has = true
+	model.aiming = (flags & 1) != 0
+	dead = (flags & 2) != 0
+	chute.visible = (flags & 4) != 0
+	health = hp
+	vkey = key
+	var inside := vkey != ""
+	model.visible = not inside
+	shape.disabled = inside or dead
+	tag.position.y = 3.2 if inside else 2.35
+
+
+func _physics_process(delta: float) -> void:
+	if not _has:
+		return
+	_hit_cd -= delta
+	var k := clampf(14.0 * delta, 0.0, 1.0)
+	global_position = global_position.lerp(_target, k) if global_position.distance_to(_target) < 15.0 else _target
+	model.rotation.y = lerp_angle(model.rotation.y, _yaw, k)
+	if dead != _was_dead:
+		_was_dead = dead
+		create_tween().tween_property(model, "rotation:x", PI / 2 if dead else 0.0, 0.4)
+	model.animate(0.0 if dead else _speed, delta)
+
+
+func _on_step() -> void:
+	if vkey == "" and global_position.distance_to(Game.cam_rig.global_position) < 25.0:
+		Sfx.play("step", global_position, -7.0, 1.0, 3.0)
+
+
+## Shot or blown up by us: their game applies the damage.
+func take_damage(amount: float, src: Node, _pos = null) -> void:
+	if dead or vkey != "" or not Net.caused_by_me(src):
+		return
+	Net.hurt(peer, amount)
+	_flash()
+
+
+## Our car hit them.
+func hit_by_car(amount: float) -> void:
+	if dead or vkey != "" or _hit_cd > 0.0:
+		return
+	_hit_cd = 0.6
+	Net.hurt(peer, amount)
+
+
+func _flash() -> void:
+	if model:
+		var tw := create_tween()
+		tw.tween_property(model, "scale", Vector3.ONE * 1.08, 0.05)
+		tw.tween_property(model, "scale", Vector3.ONE, 0.1)

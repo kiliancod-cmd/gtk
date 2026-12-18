@@ -186,8 +186,9 @@ func tracer(from: Vector3, to: Vector3, c := Color(1, 0.9, 0.4)) -> void:
 	get_tree().create_timer(0.05).timeout.connect(mi.queue_free)
 
 
-func spawn_rocket(pos: Vector3, dir: Vector3, src: Node, speed := 70.0) -> void:
+func spawn_rocket(pos: Vector3, dir: Vector3, src: Node, speed := 70.0, visual_only := false) -> void:
 	var r := Rocket.new()
+	r.visual_only = visual_only
 	r.velocity = dir.normalized() * speed
 	r.shooter = src
 	world.add_child(r)
@@ -195,13 +196,18 @@ func spawn_rocket(pos: Vector3, dir: Vector3, src: Node, speed := 70.0) -> void:
 	r.look_at(pos + dir, Vector3.UP if absf(dir.normalized().y) < 0.99 else Vector3.RIGHT)
 
 
-func explode(pos: Vector3, radius: float, dmg: float, src: Node) -> void:
+## from_net: this explosion happened in another player's game.
+func explode(pos: Vector3, radius: float, dmg: float, src: Node, from_net := false) -> void:
+	if not from_net:
+		Net.explode(pos, radius, dmg)
 	if city:
 		var removed: int = city.destroy_sphere(pos, radius)
-		if removed > 0 and src == player:
+		if removed > 0 and src == player and player != null:
 			crime(0.35)
 	var reach := radius * 2.4
 	for n in get_tree().get_nodes_in_group("damageable"):
+		if not Net.owns(n):
+			continue
 		var d: float = n.global_position.distance_to(pos)
 		if d < reach:
 			n.take_damage(dmg * (1.0 - d / reach) + 10.0, src, pos)
@@ -225,7 +231,7 @@ func explode(pos: Vector3, radius: float, dmg: float, src: Node) -> void:
 	light.omni_range = radius * 7.0
 	world.add_child(light)
 	light.global_position = pos + Vector3.UP
-	var tw := create_tween().set_parallel(true)
+	var tw := world.create_tween().set_parallel(true)
 	tw.tween_property(mi, "scale", Vector3.ONE * radius * 1.6, 0.45).set_ease(Tween.EASE_OUT)
 	tw.tween_property(m, "albedo_color:a", 0.0, 0.45)
 	tw.tween_property(light, "light_energy", 0.0, 0.6)
@@ -254,7 +260,7 @@ func puff(pos: Vector3, c: Color, size: float, life: float, glow := false) -> vo
 	mi.material_override = m
 	world.add_child(mi)
 	mi.global_position = pos
-	var tw := create_tween().set_parallel(true)
+	var tw := mi.create_tween().set_parallel(true)
 	tw.tween_property(mi, "position", pos + Vector3(randf_range(-0.5, 0.5), size * 2.0, randf_range(-0.5, 0.5)), life)
 	tw.tween_property(mi, "scale", Vector3.ONE * 1.8, life)
 	tw.tween_property(m, "albedo_color:a", 0.0, life)
@@ -280,10 +286,18 @@ func debris(pos: Vector3, c: Color, push: Vector3, size := 0.9) -> void:
 	rb.global_position = pos
 	rb.linear_velocity = push
 	rb.angular_velocity = Vector3(randf_range(-6, 6), randf_range(-6, 6), randf_range(-6, 6))
-	get_tree().create_timer(randf_range(5.0, 8.0)).timeout.connect(func():
-		debris_count -= 1
-		if is_instance_valid(rb):
-			rb.queue_free())
+	# The piece removes itself; the count drops whenever it leaves (also when the world is unloaded)
+	var t := Timer.new()
+	t.wait_time = randf_range(5.0, 8.0)
+	t.one_shot = true
+	t.autostart = true
+	t.timeout.connect(rb.queue_free)
+	rb.add_child(t)
+	rb.tree_exiting.connect(_debris_gone)
+
+
+func _debris_gone() -> void:
+	debris_count -= 1
 
 
 func spawn_cash(pos: Vector3, amount: int) -> void:

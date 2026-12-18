@@ -1,0 +1,599 @@
+extends Node
+## Online play for up to 4 people (autoloaded as "Net").
+##
+## One player hosts, the others join with the host's address. Made for
+## Tailscale (use the host's 100.x.y.z address), but any LAN works too.
+##
+## Everybody builds the same city from the same seed. Pedestrians, traffic and
+## police are local to each player (each player has their own wanted level).
+## What is shared: the players themselves, the cars and planes they use, shots,
+## rockets, explosions and every change to the buildings.
+##
+## Vehicles that matter to more than one player have a key. A vehicle's owner
+## simulates it and sends its position; everyone else shows a copy that follows
+## along. Getting into a vehicle makes you its owner.
+
+const PORT := 24565
+const MAX_PLAYERS := 4
+const VERSION := 1
+const SEND_RATE := 20.0
+const SLOT_COLORS := [Color(0.92, 0.32, 0.22), Color(0.2, 0.45, 0.95), Color(0.25, 0.75, 0.3), Color(0.95, 0.8, 0.15)]
+const SLOT_NAMES := ["red", "blue", "green", "yellow"]
+const LOG_MAX := 30000
+
+const RemotePlayer = preload("res://scripts/remote_player.gd")
+
+signal status(text: String)    # connection progress, for the menu
+signal joined                  # the host let us in: time to load the city
+
+var active := false
+var is_host := false
+var my_name := "Player"
+var my_slot := 0
+var roster := {}               # peer id -> {"name": String, "slot": int}
+var puppets := {}              # peer id -> RemotePlayer
+var vehicles := {}             # key -> vehicle
+var world_ready := false
+var applying := 0              # > 0 while applying something a peer sent (so it is not sent back)
+var last_attacker := 0
+var last_attack_t := -100.0
+var _pending: Array[Callable] = []
+var _join_log: Array = []
+var _log: Array = []           # host only: every building change, for players who join later
+var _send_t := 0.0
+var _key_n := 0
+var _wired := false
+
+
+# ---------------------------------------------------------------- connecting
+
+func host(player_name: String) -> String:
+	var peer := ENetMultiplayerPeer.new()
+	# Room for one extra, so a fifth player gets a "game is full" message instead of silence
+	var err := peer.create_server(PORT, MAX_PLAYERS)
+	if err != OK:
+		return "Could not open port %d. Is another copy of the game already hosting?" % PORT
+	_reset()
+	multiplayer.multiplayer_peer = peer
+	_wire()
+	active = true
+	is_host = true
+	my_name = player_name
+	my_slot = 0
+	roster = {1: {"name": player_name, "slot": 0}}
+	return ""
+
+
+func join(address: String, player_name: String) -> String:
+	var peer := ENetMultiplayerPeer.new()
+	var err := peer.create_client(address.strip_edges(), PORT)
+	if err != OK:
+		return "Could not start connecting to %s" % address
+	_reset()
+	multiplayer.multiplayer_peer = peer
+	_wire()
+	my_name = player_name
+	status.emit("Connecting to %s ..." % address)
+	return ""
+
+
+func leave() -> void:
+	if multiplayer.multiplayer_peer:
+		multiplayer.multiplayer_peer.close()
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	_reset()
+
+
+func _reset() -> void:
+	active = false
+	is_host = false
+	roster = {}
+	puppets = {}
+	vehicles = {}
+	world_ready = false
+	applying = 0
+	_pending.clear()
+	_join_log = []
+	_log = []
+	_key_n = 0
+
+
+func _wire() -> void:
+	if _wired:
+		return
+	_wired = true
+	multiplayer.peer_connected.connect(_on_peer_connected)
+	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
+	multiplayer.connected_to_server.connect(_on_connected)
+	multiplayer.connection_failed.connect(_on_failed)
+	multiplayer.server_disconnected.connect(_on_server_gone)
+
+
+func my_id() -> int:
+	return multiplayer.get_unique_id() if active else 1
+
+
+func player_names() -> String:
+	var names: Array = []
+	for id in roster:
+		names.append(roster[id].name)
+	return ", ".join(names)
+
+
+## Addresses other people can use to reach this computer. Tailscale ones first.
+static func my_addresses() -> Dictionary:
+	var ts: Array = []
+	var lan: Array = []
+	for a in IP.get_local_addresses():
+		if not a.is_valid_ip_address() or ":" in a:
+			continue
+		var p := a.split(".")
+		var o1 := int(p[0])
+		var o2 := int(p[1])
+		if o1 == 100 and o2 >= 64 and o2 <= 127:
+			ts.append(a)
+		elif o1 == 10 or (o1 == 192 and o2 == 168) or (o1 == 172 and o2 >= 16 and o2 <= 31):
+			lan.append(a)
+	return {"tailscale": ts, "lan": lan}
+
+
+func _on_connected() -> void:
+	status.emit("Connected. Waiting for the host ...")
+	_hello.rpc_id(1, my_name, VERSION)
+
+
+func _on_failed() -> void:
+	status.emit("Could not reach the host. Check the address, that Tailscale is on, and that the host is in the game.")
+	leave()
+
+
+func _on_server_gone() -> void:
+	var was_in_game := world_ready
+	leave()
+	if was_in_game and Game.hud:
+		Game.hud.big_text("THE HOST LEFT", 3.0)
+		await get_tree().create_timer(3.0).timeout
+		get_tree().change_scene_to_file("res://menu.tscn")
+	else:
+		status.emit("The host closed the connection.")
+
+
+func _on_peer_connected(_id: int) -> void:
+	pass   # the new player says hello first; the host answers
+
+
+func _on_peer_disconnected(id: int) -> void:
+	print("[net] peer %d disconnected" % id)
+	if roster.has(id):
+		Game.say("%s left" % roster[id].name)
+	roster.erase(id)
+	if puppets.has(id):
+		if is_instance_valid(puppets[id]):
+			puppets[id].queue_free()
+		puppets.erase(id)
+	# Their vehicles stay where they are and go back to the host
+	for key in vehicles:
+		var v = vehicles[key]
+		if is_instance_valid(v) and v.net_owner == id:
+			v.net_owner = 1
+			v.net_set_puppet(false)
+	if is_host:
+		_roster.rpc(roster)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _hello(player_name: String, version: int) -> void:
+	if not is_host:
+		return
+	var id := multiplayer.get_remote_sender_id()
+	print("[host] %s is joining (%d players in the game)" % [player_name, roster.size()])
+	if version != VERSION:
+		_rejected.rpc_id(id, "The host has a different version of the game. Both of you need the latest version.")
+		_kick_later(id)
+		return
+	var used: Array = []
+	for pid in roster:
+		used.append(roster[pid].slot)
+	var slot := -1
+	for s in MAX_PLAYERS:
+		if not (s in used):
+			slot = s
+			break
+	if slot < 0:
+		_rejected.rpc_id(id, "The game is full (4 players).")
+		_kick_later(id)
+		return
+	var n := player_name.strip_edges().substr(0, 16)
+	if n == "":
+		n = "Player %d" % (slot + 1)
+	roster[id] = {"name": n, "slot": slot}
+	_welcome.rpc_id(id, slot, roster, _log)
+	_roster.rpc(roster)
+	Game.say("%s joined" % n)
+
+
+func _kick_later(id: int) -> void:
+	await get_tree().create_timer(1.0).timeout
+	if multiplayer.multiplayer_peer and is_host:
+		multiplayer.multiplayer_peer.disconnect_peer(id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rejected(reason: String) -> void:
+	print("[net] rejected: ", reason)
+	status.emit(reason)
+	leave()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _welcome(slot: int, r: Dictionary, log: Array) -> void:
+	my_slot = slot
+	roster = r
+	_join_log = log
+	active = true
+	joined.emit()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _roster(r: Dictionary) -> void:
+	roster = r
+	for id in puppets:
+		if roster.has(id) and is_instance_valid(puppets[id]):
+			puppets[id].set_info(roster[id].name, roster[id].slot)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _feed(text: String) -> void:
+	Game.say(text)
+
+
+func say_all(text: String) -> void:
+	print("[feed] ", text)
+	Game.say(text)
+	if active:
+		_feed.rpc(text)
+
+
+# ---------------------------------------------------------------- world
+
+## Called by main once the city exists.
+func world_built() -> void:
+	if not active:
+		return
+	world_ready = true
+	applying += 1
+	for e in _join_log:
+		_apply_voxel(e)
+	applying -= 1
+	_join_log = []
+	for c in _pending:
+		c.call()
+	_pending.clear()
+	_ready_to_play.rpc()
+	if "nettest" in OS.get_cmdline_user_args():
+		var t := Node.new()
+		t.set_script(load("res://tests/net_test.gd"))
+		Game.world.add_child(t)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _ready_to_play() -> void:
+	# Someone new is in the city: tell them about the vehicles we have
+	if not world_ready:
+		_pending.append(_ready_to_play.bind())
+		return
+	var id := multiplayer.get_remote_sender_id()
+	for key in vehicles:
+		var v = vehicles[key]
+		if not is_instance_valid(v) or v.net_owner != my_id():
+			continue
+		if v.net_claimed or v.wrecked:
+			_claim.rpc_id(id, key, my_id(), kind_of(v), paint_of(v), v.global_transform, v.health)
+		if v.wrecked:
+			_wreck.rpc_id(id, key)
+
+
+func register(v: Node3D, key: String) -> void:
+	v.net_key = key
+	v.net_owner = 1
+	vehicles[key] = v
+
+
+static func kind_of(v: Node) -> String:
+	if v.has_method("is_plane"):
+		return "plane"
+	if v.police:
+		return "police"
+	return "sports" if v.sports else "car"
+
+
+static func paint_of(v: Node) -> Color:
+	return v.paint if v.get("paint") != null else Color.WHITE
+
+
+## Should this peer apply damage to n? Vehicles other players own are handled by their owner.
+func owns(n: Node) -> bool:
+	if not active:
+		return true
+	var o = n.get("net_owner")
+	if o == null or o == 0:
+		return true
+	return o == my_id()
+
+
+func caused_by_me(src: Node) -> bool:
+	var p := Game.player
+	return p != null and (src == p or (p.vehicle != null and src == p.vehicle))
+
+
+func occupied_by_other(v: Node) -> bool:
+	if not active or v.net_key == "":
+		return false
+	for id in puppets:
+		if is_instance_valid(puppets[id]) and puppets[id].vkey == v.net_key:
+			return true
+	return false
+
+
+# ---------------------------------------------------------------- sending state
+
+func _physics_process(delta: float) -> void:
+	if not active or not world_ready or Game.player == null or not is_instance_valid(Game.player):
+		return
+	_send_t -= delta
+	if _send_t > 0.0:
+		return
+	_send_t = 1.0 / SEND_RATE
+	var p := Game.player
+	var vkey := ""
+	if p.vehicle and is_instance_valid(p.vehicle):
+		vkey = p.vehicle.net_key
+	var flags := (1 if p.aiming else 0) | (2 if p.dead else 0) | (4 if p.parachute else 0)
+	_pstate.rpc(p.global_position, p.model.rotation.y, Vector2(p.velocity.x, p.velocity.z).length(), flags, vkey, p.health)
+	for key in vehicles:
+		var v = vehicles[key]
+		if not is_instance_valid(v) or v.net_owner != my_id() or v.net_puppet or not v.net_claimed:
+			continue
+		var moving: bool = v.driver == "player" or absf(v.speed) > 0.2 or not v.is_on_floor()
+		if moving or v.net_send_once:
+			v.net_send_once = false
+			var thr: float = v.throttle if v.has_method("is_plane") else 0.0
+			_vstate.rpc(key, v.global_transform, v.speed, thr)
+
+
+@rpc("any_peer", "call_remote", "unreliable_ordered", 1)
+func _pstate(pos: Vector3, yaw: float, spd: float, flags: int, vkey: String, health: float) -> void:
+	if not world_ready:
+		return
+	var id := multiplayer.get_remote_sender_id()
+	var pup = puppets.get(id)
+	if pup == null or not is_instance_valid(pup):
+		if not roster.has(id):
+			return
+		pup = RemotePlayer.new()
+		pup.peer = id
+		Game.world.add_child(pup)
+		pup.global_position = pos
+		pup.set_info(roster[id].name, roster[id].slot)
+		puppets[id] = pup
+	pup.net_update(pos, yaw, spd, flags, vkey, health)
+
+
+@rpc("any_peer", "call_remote", "unreliable_ordered", 2)
+func _vstate(key: String, xf: Transform3D, spd: float, thr: float) -> void:
+	if not world_ready:
+		return
+	var v = vehicles.get(key)
+	if v != null and is_instance_valid(v) and v.net_puppet:
+		v.net_target(xf, spd, thr)
+
+
+# ---------------------------------------------------------------- vehicles
+
+## The local player just got into v: it is ours now.
+func claim(v: Node3D) -> void:
+	if not active:
+		return
+	if v.net_key == "":
+		_key_n += 1
+		v.net_key = "%d_%d" % [my_id(), _key_n]
+		vehicles[v.net_key] = v
+	v.net_owner = my_id()
+	v.net_claimed = true
+	v.net_set_puppet(false)
+	_claim.rpc(v.net_key, my_id(), kind_of(v), paint_of(v), v.global_transform, v.health)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _claim(key: String, owner: int, kind: String, paint: Color, xf: Transform3D, health: float) -> void:
+	if not world_ready:
+		_pending.append(_claim.bind(key, owner, kind, paint, xf, health))
+		return
+	var v = vehicles.get(key)
+	var fresh := false
+	if v == null or not is_instance_valid(v):
+		v = Game.world.net_spawn_vehicle(kind, paint, xf)
+		v.net_key = key
+		vehicles[key] = v
+		fresh = true
+	v.health = health
+	v.net_owner = owner
+	v.net_claimed = true
+	if owner == my_id():
+		v.net_set_puppet(false)
+		return
+	# Somebody else took it (if we were sitting in it, we are out)
+	if Game.player and Game.player.vehicle == v:
+		Game.player.exit_vehicle()
+	v.net_set_puppet(true)
+	if fresh:
+		v.global_transform = xf
+	v.net_target(xf, 0.0, 0.0)
+
+
+func vehicle_wrecked(v: Node3D) -> void:
+	if active and v.net_key != "" and v.net_owner == my_id():
+		_wreck.rpc(v.net_key)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _wreck(key: String) -> void:
+	if not world_ready:
+		_pending.append(_wreck.bind(key))
+		return
+	var v = vehicles.get(key)
+	if v != null and is_instance_valid(v) and not v.wrecked:
+		if Game.player and Game.player.vehicle == v:
+			Game.player.die()
+		v.net_wreck()
+
+
+## Damage we did to a vehicle somebody else owns: the owner applies it.
+func vehicle_damage(v: Node3D, amount: float) -> void:
+	if active and v.net_key != "":
+		_vdamage.rpc_id(v.net_owner, v.net_key, amount)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _vdamage(key: String, amount: float) -> void:
+	var v = vehicles.get(key)
+	if v != null and is_instance_valid(v) and v.net_owner == my_id():
+		last_attacker = multiplayer.get_remote_sender_id()
+		last_attack_t = Game.now()
+		v.take_damage(amount, null)
+
+
+# ---------------------------------------------------------------- players
+
+func hurt(peer: int, amount: float) -> void:
+	if active:
+		_hurt.rpc_id(peer, amount)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _hurt(amount: float) -> void:
+	if not world_ready or Game.player == null:
+		return
+	last_attacker = multiplayer.get_remote_sender_id()
+	last_attack_t = Game.now()
+	Game.player.take_damage(amount, null)
+
+
+## The local player died: tell everyone who did it.
+func report_death() -> void:
+	if not active:
+		return
+	var who := my_name
+	if Game.now() - last_attack_t < 6.0 and roster.has(last_attacker):
+		say_all("%s took out %s" % [roster[last_attacker].name, who])
+	else:
+		say_all("%s got flattened" % who)
+	last_attacker = 0
+
+
+# ---------------------------------------------------------------- shots and explosions
+
+func shot(from: Vector3, to: Vector3, sound: String, hit: bool) -> void:
+	if active:
+		_shot.rpc(from, to, sound, hit)
+
+
+@rpc("any_peer", "call_remote", "unreliable", 3)
+func _shot(from: Vector3, to: Vector3, sound: String, hit: bool) -> void:
+	if not world_ready:
+		return
+	Game.tracer(from, to)
+	Game.puff(from, Color(1, 0.8, 0.3), 0.18, 0.06, true)
+	Sfx.play(sound, from, 0.0, 1.0, 16.0)
+	if hit:
+		Game.puff(to, Color(1, 0.9, 0.5), 0.25, 0.12, true)
+		Sfx.play("impact", to, -8.0, 1.0, 4.0)
+
+
+func rocket(pos: Vector3, dir: Vector3, speed: float) -> void:
+	if active:
+		_rocket.rpc(pos, dir, speed)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rocket(pos: Vector3, dir: Vector3, speed: float) -> void:
+	if not world_ready:
+		return
+	# Just for show: the shooter's own rocket decides where the explosion is
+	Game.spawn_rocket(pos, dir, null, speed, true)
+	Sfx.play("rocket", pos, 0.0, 1.0, 16.0)
+
+
+func explode(pos: Vector3, radius: float, dmg: float) -> void:
+	if not active:
+		return
+	if is_host:
+		_add_log(["e", pos, radius])
+	_explode.rpc(pos, radius, dmg)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _explode(pos: Vector3, radius: float, dmg: float) -> void:
+	if is_host:
+		_add_log(["e", pos, radius])
+	if not world_ready:
+		_pending.append(_explode_now.bind(pos, radius, dmg, multiplayer.get_remote_sender_id()))
+		return
+	_explode_now(pos, radius, dmg, multiplayer.get_remote_sender_id())
+
+
+func _explode_now(pos: Vector3, radius: float, dmg: float, from_peer: int) -> void:
+	if Game.player and Game.player.global_position.distance_to(pos) < radius * 2.4:
+		last_attacker = from_peer
+		last_attack_t = Game.now()
+	applying += 1
+	Game.explode(pos, radius, dmg, null, true)
+	applying -= 1
+
+
+## A building lost some voxels here: do the same everywhere.
+func voxel_op(op: String, building: int, a: Vector3, b: Vector3) -> void:
+	if not active or applying > 0:
+		return
+	if is_host:
+		_add_log([op, building, a, b])
+	_voxel.rpc(op, building, a, b)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _voxel(op: String, building: int, a: Vector3, b: Vector3) -> void:
+	if is_host:
+		_add_log([op, building, a, b])
+	if not world_ready:
+		_pending.append(_apply_voxel_now.bind([op, building, a, b]))
+		return
+	_apply_voxel_now([op, building, a, b])
+
+
+func _apply_voxel_now(e: Array) -> void:
+	applying += 1
+	_apply_voxel(e)
+	applying -= 1
+
+
+func _apply_voxel(e: Array) -> void:
+	var city := Game.city
+	if city == null:
+		return
+	match e[0]:
+		"e":
+			city.destroy_sphere(e[1], e[2])
+		"c", "s":
+			var i: int = e[1]
+			if i < 0 or i >= city.buildings.size() or not is_instance_valid(city.buildings[i]):
+				return
+			if e[0] == "c":
+				city.buildings[i].chip(e[2], e[3])
+			else:
+				city.buildings[i].destroy_sphere(e[2], e[3].x)
+
+
+func _add_log(e: Array) -> void:
+	_log.append(e)
+	if _log.size() > LOG_MAX:
+		_log = _log.slice(_log.size() - LOG_MAX)

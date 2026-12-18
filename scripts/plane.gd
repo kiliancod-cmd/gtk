@@ -18,6 +18,14 @@ var air_time := 0.0
 var last_vy := 0.0
 var side := 1.0
 var engine: AudioStreamPlayer3D
+# Online play (see net.gd)
+var net_key := ""
+var net_owner := 0
+var net_claimed := false
+var net_puppet := false
+var net_send_once := false
+var _net_xf := Transform3D.IDENTITY
+var _net_has := false
 
 
 func _ready() -> void:
@@ -66,6 +74,9 @@ func _unhandled_input(e: InputEvent) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if net_puppet:
+		_net_follow(delta)
+		return
 	if wrecked:
 		velocity.y -= 20.0 * delta
 		velocity.x = move_toward(velocity.x, 0, 5 * delta)
@@ -156,6 +167,7 @@ func _fire() -> void:
 	var fwd := -global_transform.basis.z
 	var pos := global_transform * Vector3(side * 2.4, 1.0, -2.0)
 	Game.spawn_rocket(pos, fwd, Game.player, 90.0 + speed)
+	Net.rocket(pos, fwd, 90.0 + speed)
 	Sfx.play("rocket", pos, -3.0, 1.1, 12.0)
 
 
@@ -168,6 +180,7 @@ func enter(_p: Node) -> bool:
 
 func leave() -> void:
 	driver = "none"
+	net_send_once = true
 
 
 func exit_point() -> Vector3:
@@ -180,6 +193,10 @@ func exit_point() -> Vector3:
 func take_damage(amount: float, src: Node, _pos = null) -> void:
 	if wrecked:
 		return
+	if not Net.owns(self):
+		if Net.caused_by_me(src):
+			Net.vehicle_damage(self, amount)
+		return
 	health -= amount
 	if health <= 0.0:
 		_crash(src)
@@ -188,17 +205,56 @@ func take_damage(amount: float, src: Node, _pos = null) -> void:
 func _crash(src: Node) -> void:
 	if wrecked:
 		return
-	wrecked = true
-	engine.stream_paused = true
-	velocity = -global_transform.basis.z * speed * 0.2
-	for p in parts:
-		p.material_override = Game.mat(Color(0.12, 0.1, 0.09))
-	remove_from_group("damageable")
 	var was_player := driver == "player"
-	driver = "none"
+	net_wreck()
+	velocity = -global_transform.basis.z * speed * 0.2
+	Net.vehicle_wrecked(self)
 	if was_player:
 		Game.player.die()
 	Game.explode(global_position + Vector3.UP * 1.5, 5.0, 160.0, Game.player if was_player else src)
 	await get_tree().create_timer(60.0).timeout
 	if is_instance_valid(self):
 		queue_free()
+
+
+## Burnt-out look, no explosion.
+func net_wreck() -> void:
+	wrecked = true
+	engine.stream_paused = true
+	for p in parts:
+		p.material_override = Game.mat(Color(0.12, 0.1, 0.09))
+	remove_from_group("damageable")
+	driver = "none"
+
+
+# ---------------------------------------------------------------- online copies
+
+func net_set_puppet(on: bool) -> void:
+	net_puppet = on
+	if on:
+		driver = "remote"
+	elif driver == "remote":
+		driver = "none"
+		speed = 0.0
+		throttle = 0.0
+	velocity = Vector3.ZERO
+
+
+func net_target(xf: Transform3D, spd: float, thr: float) -> void:
+	_net_xf = xf
+	speed = spd
+	throttle = thr
+	_net_has = true
+
+
+func _net_follow(delta: float) -> void:
+	if not _net_has:
+		return
+	if global_position.distance_to(_net_xf.origin) > 40.0:
+		global_transform = _net_xf
+	else:
+		global_transform = global_transform.interpolate_with(_net_xf, clampf(14.0 * delta, 0.0, 1.0))
+	prop.rotate_z((throttle * 45.0 + 2.0) * delta)
+	engine.stream_paused = wrecked or (throttle < 0.02 and speed < 1.0)
+	engine.pitch_scale = 0.55 + throttle * 0.9 + speed / 72.0 * 0.3
+	engine.volume_db = -8.0 + throttle * 6.0

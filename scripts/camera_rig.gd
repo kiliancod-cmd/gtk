@@ -22,6 +22,7 @@ func _ready() -> void:
 	spring.shape = sh
 	add_child(spring)
 	cam = Camera3D.new()
+	cam.cull_mask &= ~(1 << 10)   # layer 11 holds minimap-only markers
 	cam.fov = 70.0
 	cam.far = 1500.0
 	cam.current = true

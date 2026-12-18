@@ -12,13 +12,14 @@ config_version=5
 
 config/name="Cubeburg"
 config/description="A voxel open-world sandbox: drive, fly, rob and blow things up."
-run/main_scene="res://main.tscn"
+run/main_scene="res://menu.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 
 [autoload]
 
 Game="*res://scripts/game.gd"
 Sfx="*res://scripts/sfx.gd"
+Net="*res://scripts/net.gd"
 
 [display]
 

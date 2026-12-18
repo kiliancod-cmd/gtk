@@ -35,6 +35,14 @@ var grip_mul := 1.0
 var engine: AudioStreamPlayer3D
 var skid: AudioStreamPlayer3D
 var siren: AudioStreamPlayer3D
+# Online play (see net.gd)
+var net_key := ""
+var net_owner := 0
+var net_claimed := false
+var net_puppet := false
+var net_send_once := false
+var _net_xf := Transform3D.IDENTITY
+var _net_has := false
 
 
 func _ready() -> void:
@@ -121,6 +129,9 @@ func _build() -> void:
 # ---------------------------------------------------------------- driving
 
 func _physics_process(delta: float) -> void:
+	if net_puppet:
+		_net_follow(delta)
+		return
 	var throttle := 0.0
 	var steer_in := 0.0
 	var brake := false
@@ -224,6 +235,7 @@ func _collisions(fwd: Vector3) -> void:
 		# Fast enough to smash straight through a wall
 		if impact > 20.0 and col and col.has_method("destroy_sphere"):
 			col.destroy_sphere(c.get_position() + fwd * 0.5, 1.8)
+			Net.voxel_op("s", col.index, c.get_position() + fwd * 0.5, Vector3(1.8, 0, 0))
 			if driver == "player":
 				Game.crime(0.3)
 			speed *= 0.7
@@ -243,6 +255,10 @@ func _run_over(fwd: Vector3) -> void:
 	if driver != "player" and p and not p.dead and p.vehicle == null:
 		if p.global_position.distance_to(front) < 2.0:
 			p.take_damage(absf(speed) * 3.0, self)
+	if driver == "player":
+		for rp in get_tree().get_nodes_in_group("remote_player"):
+			if rp.global_position.distance_to(front) < 2.2:
+				rp.hit_by_car(absf(speed) * 3.0)
 
 
 # ---------------------------------------------------------------- AI
@@ -366,6 +382,7 @@ func enter(p: Node) -> bool:
 
 func leave() -> void:
 	driver = "none"
+	net_send_once = true
 
 
 func exit_point() -> Vector3:
@@ -377,25 +394,69 @@ func exit_point() -> Vector3:
 func take_damage(amount: float, src: Node, _pos = null) -> void:
 	if wrecked:
 		return
+	if not Net.owns(self):
+		# Another player's car: their game keeps track of its damage
+		if Net.caused_by_me(src):
+			Net.vehicle_damage(self, amount)
+		return
 	health -= amount
 	if health <= 0.0:
 		_blow_up(src)
 
 
 func _blow_up(src: Node) -> void:
+	var was_player := driver == "player"
+	net_wreck()
+	Net.vehicle_wrecked(self)
+	var killer: Node = src
+	if was_player:
+		Game.player.die()
+	Game.explode(global_position + Vector3.UP, 3.0, 90.0, killer)
+	await get_tree().create_timer(45.0).timeout
+	if is_instance_valid(self) and net_key == "" and Game.player and global_position.distance_to(Game.player.global_position) > 60.0:
+		queue_free()
+
+
+## Burnt-out look, no explosion (online: the owner's explosion is sent separately).
+func net_wreck() -> void:
 	wrecked = true
 	speed *= 0.3
 	for p in parts:
 		p.material_override = Game.mat(Color(0.12, 0.1, 0.09))
 	for l in lights:
 		l.visible = false
-	var was_player := driver == "player"
 	driver = "none"
 	remove_from_group("damageable")
-	var killer: Node = src
-	if was_player:
-		Game.player.die()
-	Game.explode(global_position + Vector3.UP, 3.0, 90.0, killer)
-	await get_tree().create_timer(45.0).timeout
-	if is_instance_valid(self) and Game.player and global_position.distance_to(Game.player.global_position) > 60.0:
-		queue_free()
+	_sound(0.0, false)
+
+
+# ---------------------------------------------------------------- online copies
+
+func net_set_puppet(on: bool) -> void:
+	net_puppet = on
+	if on:
+		driver = "remote"
+	elif driver == "remote":
+		driver = "none"
+		speed = 0.0
+	velocity = Vector3.ZERO
+
+
+func net_target(xf: Transform3D, spd: float, _thr: float) -> void:
+	_net_xf = xf
+	speed = spd
+	_net_has = true
+
+
+func _net_follow(delta: float) -> void:
+	if not _net_has:
+		return
+	if global_position.distance_to(_net_xf.origin) > 20.0:
+		global_transform = _net_xf
+	else:
+		global_transform = global_transform.interpolate_with(_net_xf, clampf(14.0 * delta, 0.0, 1.0))
+	var moving := absf(speed) > 0.5
+	_sound(0.6 if moving else 0.0, false)
+	engine.stream_paused = wrecked or not moving
+	if absf(speed) > 4.0 and not wrecked:
+		_run_over(-global_transform.basis.z)

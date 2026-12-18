@@ -3,6 +3,7 @@ extends Node3D
 
 var velocity := Vector3.ZERO
 var shooter: Node = null
+var visual_only := false    # another player's rocket: theirs decides where it explodes
 var life := 5.0
 var _smoke_t := 0.0
 
@@ -29,7 +30,8 @@ func _physics_process(delta: float) -> void:
 	var hit := Game.ray(from, to, exclude)
 	if hit or life <= 0.0 or to.y < -2.0:
 		var at: Vector3 = hit.position if hit else to
-		Game.explode(at, 3.4, 140.0, shooter)
+		if not visual_only:
+			Game.explode(at, 3.4, 140.0, shooter)
 		queue_free()
 		return
 	global_position = to

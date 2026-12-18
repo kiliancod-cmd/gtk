@@ -34,7 +34,7 @@ func _ready() -> void:
 
 	player = Player.new()
 	add_child(player)
-	player.global_position = city.corner_pos(Vector2i(9, 7)) + Vector3.UP * 0.2
+	player.global_position = Player.spawn_point()
 	Game.player = player
 	rig.follow(player, 4.5, 1.6)
 	rig.yaw = PI
@@ -43,13 +43,18 @@ func _ready() -> void:
 	add_child(hud)
 	Game.hud = hud
 
-	# A car waiting right next to you
-	var start_car := _spawn_car(player.global_position + Vector3(-4.5, 0.3, 4), "none", false, true)
-	start_car.rotation.y = PI / 2
+	# A car waiting right next to you (online: one for each player, in a row)
+	var base: Vector3 = city.corner_pos(Vector2i(9, 7)) + Vector3(-4.5, 0.3, 4)
+	for i in (Net.MAX_PLAYERS if Net.active else 1):
+		var start_car := _spawn_car(base + Vector3(0, 0, 6.0 * i), "none", false, true, Car.SPORTS_COLORS[i * 2 % Car.SPORTS_COLORS.size()])
+		start_car.rotation.y = PI / 2
+		_net_register(start_car, "start%d" % i)
 	# A few more sports cars parked along the curbs around town
+	var k := 0
 	for spot in [Vector2i(2, 3), Vector2i(6, 1), Vector2i(5, 6)]:
 		var p: Vector3 = city.intersection(spot) + Vector3(-4.5, 0.3, 12.0)
-		_spawn_car(p, "none", false, true)
+		_net_register(_spawn_car(p, "none", false, true, Car.SPORTS_COLORS[(k * 3 + 1) % Car.SPORTS_COLORS.size()]), "park%d" % k)
+		k += 1
 	for i in PEDS:
 		_spawn_ped(_random_corner_far(0.0, 140.0))
 	for i in TRAFFIC:
@@ -61,12 +66,43 @@ func _ready() -> void:
 		c.is_cop = true
 		c.position = _random_corner_far(30.0, 120.0)
 		add_child(c)
-	for s in city.plane_spots:
-		_spawn_plane(s)
+	for i in city.plane_spots.size():
+		_net_register(_spawn_plane(city.plane_spots[i]), "plane%d" % i)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	Game.say("Welcome to Cubeburg")
 	Game.say("Your car is right behind you. Press F to get in.")
 	Game.say("The airfield is east of the city.")
+	if Net.active:
+		Net.world_built()
+		if Net.is_host:
+			var addr: Dictionary = Net.my_addresses()
+			if addr.tailscale.size() > 0:
+				Game.say("Hosting online. Friends join with %s" % addr.tailscale[0])
+			elif addr.lan.size() > 0:
+				Game.say("Hosting online. No Tailscale found; on your Wi-Fi friends join with %s" % addr.lan[0])
+		else:
+			Game.say("You are %s, in %s" % [Net.SLOT_NAMES[Net.my_slot], "a game with " + Net.player_names()])
+
+
+func _net_register(v: Node3D, key: String) -> void:
+	if Net.active:
+		Net.register(v, key)
+
+
+## A vehicle another player has, which this computer had not seen yet.
+func net_spawn_vehicle(kind: String, paint: Color, xf: Transform3D) -> Node3D:
+	var v: Node3D
+	if kind == "plane":
+		v = Airplane.new()
+	else:
+		var c := Car.new()
+		c.police = kind == "police"
+		c.sports = kind == "sports"
+		c.paint = paint
+		v = c
+	v.transform = xf
+	add_child(v)
+	return v
 
 
 func _environment() -> void:
@@ -130,12 +166,15 @@ func _spawn_ped(pos: Vector3) -> void:
 	add_child(n)
 
 
-func _spawn_car(pos: Vector3, drv: String, police: bool, sports := false) -> Node3D:
+func _spawn_car(pos: Vector3, drv: String, police: bool, sports := false, paint = null) -> Node3D:
 	var c := Car.new()
 	c.police = police
 	c.sports = sports and not police
 	c.driver = drv
-	c.paint = Car.SPORTS_COLORS.pick_random() if c.sports else Car.COLORS.pick_random()
+	if paint != null:
+		c.paint = paint
+	else:
+		c.paint = Car.SPORTS_COLORS.pick_random() if c.sports else Car.COLORS.pick_random()
 	c.position = pos
 	add_child(c)
 	return c
@@ -162,11 +201,12 @@ func _spawn_traffic(min_d: float, max_d: float, police := false) -> void:
 		return
 
 
-func _spawn_plane(spot: Array) -> void:
+func _spawn_plane(spot: Array) -> Node3D:
 	var p := Airplane.new()
 	p.position = spot[0] + Vector3.UP * 0.05
 	p.rotation.y = spot[1]
 	add_child(p)
+	return p
 
 
 func _physics_process(delta: float) -> void:
@@ -198,7 +238,7 @@ func _maintain() -> void:
 		if v.has_method("is_plane"):
 			continue
 		var d: float = v.global_position.distance_to(pp)
-		if v == player.vehicle:
+		if v == player.vehicle or v.net_key != "":
 			continue
 		if d > 180.0 and (v.driver == "ai" or v.driver == "none" or v.wrecked):
 			v.queue_free()

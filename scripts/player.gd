@@ -37,7 +37,8 @@ func _ready() -> void:
 	add_child(shape)
 	model = Humanoid.new()
 	add_child(model)
-	model.build(Color(0.92, 0.32, 0.22), Color(0.2, 0.24, 0.38), Color(0.93, 0.74, 0.58), Color(0.22, 0.13, 0.08))
+	var shirt: Color = Net.SLOT_COLORS[Net.my_slot] if Net.active else Color(0.92, 0.32, 0.22)
+	model.build(shirt, Color(0.2, 0.24, 0.38), Color(0.93, 0.74, 0.58), Color(0.22, 0.13, 0.08))
 	model.set_gun(true)
 	model.step.connect(_on_step)
 	chute = Node3D.new()
@@ -145,17 +146,19 @@ func _shoot(w: Dictionary) -> void:
 	var aim_pt: Vector3 = hit.position if hit else far
 	var muzzle := global_position + Vector3.UP * 1.4 + model.global_transform.basis.x * 0.35 + fwd * 0.5
 	var d := (aim_pt - muzzle).normalized()
+	var snd := "rocket" if w.kind == "rocket" else ("rifle" if w.name == "Rifle" else "pistol")
 	if w.kind == "rocket":
 		Game.spawn_rocket(muzzle + d * 0.6, d, self)
+		Net.rocket(muzzle + d * 0.6, d, 70.0)
 	else:
 		d = (d + Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * w.spread).normalized()
 		var h := Game.ray(muzzle, muzzle + d * 300.0, [get_rid()])
 		var end: Vector3 = h.position if h else muzzle + d * 300.0
 		Game.tracer(muzzle, end)
+		Net.shot(muzzle, end, snd, not h.is_empty())
 		if h:
 			Game.bullet_hit(h, w.dmg, self)
 	Game.puff(muzzle, Color(1, 0.8, 0.3), 0.18, 0.06, true)
-	var snd := "rocket" if w.kind == "rocket" else ("rifle" if w.name == "Rifle" else "pistol")
 	Sfx.play(snd, muzzle, 0.0, 1.0, 16.0)
 	Game.alert(global_position, 35.0)
 	if Game.heat < 1.0:
@@ -208,7 +211,7 @@ func _nearest_vehicle() -> Node3D:
 	var best: Node3D = null
 	var bd := 99.0
 	for v in get_tree().get_nodes_in_group("vehicle"):
-		if v.wrecked:
+		if v.wrecked or Net.occupied_by_other(v):
 			continue
 		var d: float = v.global_position.distance_to(global_position)
 		var reach := 6.5 if v.has_method("is_plane") else 3.8
@@ -227,6 +230,7 @@ func _interact() -> void:
 func _try_enter() -> void:
 	var v := _nearest_vehicle()
 	if v and v.enter(self):
+		Net.claim(v)
 		vehicle = v
 		Sfx.play("door", v.global_position, -2.0, 1.0, 4.0)
 		_show(false)
@@ -289,8 +293,15 @@ func die() -> void:
 	var tw := create_tween()
 	tw.tween_property(model, "rotation:x", PI / 2, 0.4)
 	Game.hud.big_text("FLATTENED", 3.5)
+	Net.report_death()
 	await get_tree().create_timer(4.0).timeout
 	_respawn()
+
+
+## Where this player starts and wakes up (online players stand side by side).
+static func spawn_point() -> Vector3:
+	var slot := Net.my_slot if Net.active else 0
+	return Game.city.corner_pos(Vector2i(9, 7)) + Vector3(slot * 1.6, 0.2, 0)
 
 
 func _respawn() -> void:
@@ -299,7 +310,7 @@ func _respawn() -> void:
 	Game.clear_heat()
 	for c in get_tree().get_nodes_in_group("cop"):
 		c.calm_down()
-	global_position = Game.city.corner_pos(Vector2i(9, 7)) + Vector3.UP * 0.2
+	global_position = spawn_point()
 	velocity = Vector3.ZERO
 	model.rotation = Vector3.ZERO
 	health = 100.0

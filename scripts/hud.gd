@@ -30,6 +30,8 @@ var prog_l: Label
 var hurt: ColorRect
 var map_cam: Camera3D
 var shown_money := 0.0
+var online_l: Label
+var _online_t := 0.0
 
 
 func _ready() -> void:
@@ -74,6 +76,12 @@ func _ready() -> void:
 	prompt_l.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	_place(prompt_l, Vector2(-400, -140), Vector2(800, 40))
 	prompt_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+	online_l = _label(root, 20, Color(0.85, 0.95, 1.0))
+	online_l.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_place(online_l, Vector2(-450, 14), Vector2(900, 30))
+	online_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	online_l.visible = false
 
 	big_l = _label(root, 84, Color(0.95, 0.25, 0.2))
 	big_l.set_anchors_preset(Control.PRESET_CENTER)
@@ -122,7 +130,7 @@ func _ready() -> void:
 	prog_box.visible = false
 
 	_minimap(root)
-	get_tree().create_timer(25.0).timeout.connect(func(): help_l.visible = false)
+	get_tree().create_timer(25.0).timeout.connect(help_l.hide)
 	Game.message.connect(_on_message)
 
 
@@ -198,6 +206,18 @@ func _process(delta: float) -> void:
 	if Input.is_action_just_pressed("help"):
 		help_l.visible = not help_l.visible
 	hurt.color.a = move_toward(hurt.color.a, 0.0, delta * 1.2)
+	_online_t -= delta
+	if _online_t <= 0.0:
+		_online_t = 1.0
+		online_l.visible = Net.active
+		if Net.active:
+			var t := "ONLINE   " + Net.player_names()
+			if Net.is_host:
+				var addr: Dictionary = Net.my_addresses()
+				var a: Array = addr.tailscale if addr.tailscale.size() > 0 else addr.lan
+				if a.size() > 0:
+					t += "      join address: %s" % a[0]
+			online_l.text = t
 	# Minimap camera hovers above the player, rotated with the view
 	var body := Game.player_body()
 	map_cam.global_transform = Transform3D(
