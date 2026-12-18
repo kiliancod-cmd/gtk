@@ -28,6 +28,10 @@ var stuck_t := 0.0
 var role := "ped"     # ped | clerk
 var shape: CollisionShape3D
 var pool: MeshInstance3D
+# People far from the player update less often and don't animate
+var _near := true
+var _lod_acc := 0.0
+var _lod_off := 0
 
 
 func _ready() -> void:
@@ -47,6 +51,7 @@ func _ready() -> void:
 	add_child(shape)
 	model = Humanoid.new()
 	add_child(model)
+	_lod_off = randi() % 8
 	if is_cop:
 		model.build(Color(0.18, 0.28, 0.55), Color(0.1, 0.12, 0.2), SKINS.pick_random(), HAIRS.pick_random(), Color(0.1, 0.12, 0.25))
 		health = 80.0
@@ -87,9 +92,31 @@ func _pick_next() -> void:
 	target = Game.city.corner_pos(cur) + Vector3(randf_range(-1, 1), 0, randf_range(-1, 1))
 
 
+## Physics ticks between updates: every tick close by, fewer far away, and
+## only now and then for someone standing still out of sight.
+func _lod_every() -> int:
+	if Game.player == null:
+		return 1
+	var d2 := global_position.distance_squared_to(Game.player_body().global_position)
+	_near = d2 < 70.0 * 70.0
+	if state == "chase":
+		return 1 if d2 < 50.0 * 50.0 else 2
+	if state in ["clerk", "cower", "held"]:
+		return 1 if d2 < 15.0 * 15.0 else 8
+	if d2 < 35.0 * 35.0:
+		return 1
+	return 2 if d2 < 70.0 * 70.0 else 4
+
+
 func _physics_process(delta: float) -> void:
 	if dead:
 		return
+	_lod_acc += delta
+	var every := _lod_every()
+	if every > 1 and (Engine.get_physics_frames() + _lod_off) % every != 0:
+		return
+	delta = _lod_acc
+	_lod_acc = 0.0
 	state_t -= delta
 	shoot_cd -= delta
 	var move := Vector3.ZERO
@@ -153,7 +180,8 @@ func _move(move: Vector3, spd: float, delta: float) -> void:
 					threat = global_position + Vector3(randf_range(-1, 1), 0, randf_range(-1, 1))
 		else:
 			stuck_t = 0.0
-	model.animate(Vector2(velocity.x, velocity.z).length(), delta)
+	if _near:
+		model.animate(Vector2(velocity.x, velocity.z).length(), delta)
 
 
 func _resume_walk() -> void:

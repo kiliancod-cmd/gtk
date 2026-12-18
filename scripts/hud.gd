@@ -29,6 +29,8 @@ var prog_bar: ProgressBar
 var prog_l: Label
 var hurt: ColorRect
 var map_cam: Camera3D
+var map_view: SubViewport
+var _map_frame := 0
 var shown_money := 0.0
 var online_l: Label
 var _online_t := 0.0
@@ -169,12 +171,23 @@ func _minimap(root: Control) -> void:
 	frame.add_child(svc)
 	var sv := SubViewport.new()
 	sv.size = Vector2i(234, 234)
-	sv.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	# The minimap is a second camera: draw it every third frame, without
+	# shadows, fog or ambient occlusion
+	sv.render_target_update_mode = SubViewport.UPDATE_ONCE
+	sv.positional_shadow_atlas_size = 0
+	map_view = sv
 	svc.add_child(sv)
 	map_cam = Camera3D.new()
 	map_cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	map_cam.size = 140.0
 	map_cam.far = 900.0
+	var menv := Environment.new()
+	menv.background_mode = Environment.BG_COLOR
+	menv.background_color = Color(0.55, 0.7, 0.5)
+	menv.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	menv.ambient_light_color = Color(0.9, 0.9, 0.9)
+	menv.ambient_light_energy = 1.0
+	map_cam.environment = menv
 	sv.add_child(map_cam)
 	var arrow := _label(frame, 26, Color(1, 0.3, 0.2))
 	arrow.text = "▲"
@@ -221,6 +234,9 @@ func _process(delta: float) -> void:
 					t += "      join address: %s" % a[0]
 			online_l.text = t
 	# Minimap camera hovers above the player, rotated with the view
+	_map_frame += 1
+	if _map_frame % 3 == 0:
+		map_view.render_target_update_mode = SubViewport.UPDATE_ONCE
 	var body := Game.player_body()
 	map_cam.global_transform = Transform3D(
 		Basis(Vector3.UP, Game.cam_rig.yaw) * Basis(Vector3.RIGHT, -PI / 2),

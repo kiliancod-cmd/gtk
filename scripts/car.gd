@@ -81,6 +81,12 @@ var _net_xf := Transform3D.IDENTITY
 var _net_has := false
 var _net_yaw := 0.0
 
+# Cars far from the player update less often and skip their looks and sound
+var _near := true
+var _lod_acc := 0.0
+var _lod_off := 0
+var _light_state := -1
+
 
 func _ready() -> void:
 	add_to_group("vehicle")
@@ -98,6 +104,7 @@ func _ready() -> void:
 	collision_mask = Game.L_WORLD | Game.L_VEHICLE
 	floor_snap_length = 0.5
 	floor_max_angle = deg_to_rad(40)
+	_lod_off = randi() % 8
 	model = Model.build(self, sports, police, style, paint)
 	body = model.body
 	wheel_r = model.wheel_r
@@ -110,8 +117,9 @@ func _ready() -> void:
 	cs.position.y = bs.size.y * 0.5   # resting on its wheels
 	add_child(cs)
 	if sports:
-		_lo_base = 1500.0
-		_hi_base = 5000.0
+		# Played back lower than the real rpm: sounds like a bigger, deeper engine
+		_lo_base = 1750.0
+		_hi_base = 5900.0
 	engine_lo = Sfx.loop(self, "eng_sport_lo" if sports else "eng_car_lo", -80.0, 4.0)
 	engine_hi = Sfx.loop(self, "eng_sport_hi" if sports else "eng_car_hi", -80.0, 4.0)
 	skid = Sfx.loop(self, "skid", -6.0, 3.0)
@@ -153,6 +161,12 @@ func _physics_process(delta: float) -> void:
 	if net_puppet:
 		_net_follow(delta)
 		return
+	_lod_acc += delta
+	var every := _lod_every()
+	if every > 1 and (Engine.get_physics_frames() + _lod_off) % every != 0:
+		return
+	delta = _lod_acc
+	_lod_acc = 0.0
 	var thr := 0.0
 	var steer_in := 0.0
 	var hand := false
@@ -174,7 +188,8 @@ func _physics_process(delta: float) -> void:
 				hand = r.z > 0.5
 	throttle = thr
 	_drive(thr, steer_in, hand, delta)
-	_animate(delta)
+	if _near:
+		_animate(delta)
 	_sound(delta)
 	if police and not wrecked:
 		siren_t += delta
@@ -187,6 +202,21 @@ func _physics_process(delta: float) -> void:
 		if smoke_t <= 0.0:
 			smoke_t = 0.12
 			Game.puff(global_position + transform.basis * Vector3(0, 0.9, -1.8), Color(0.2, 0.2, 0.2, 0.7), 0.6, 1.2)
+
+
+## How many physics ticks between updates: every tick near the player, less
+## often far away, and rarely for parked cars nobody is touching.
+func _lod_every() -> int:
+	if driver == "player" or Game.player == null:
+		_near = true
+		return 1
+	var d2 := global_position.distance_squared_to(Game.player_body().global_position)
+	_near = d2 < 80.0 * 80.0
+	if driver == "none" and pv.length_squared() < 0.04 and is_on_floor():
+		return 2 if d2 < 30.0 * 30.0 else 8
+	if d2 < 60.0 * 60.0:
+		return 1
+	return 2 if d2 < 130.0 * 130.0 else 3
 
 
 ## Torque the engine makes at a given rpm, 0..1 (peaks in the middle of the range).
@@ -378,11 +408,13 @@ func _collisions(fwd: Vector3, v_before: float) -> void:
 
 
 func _run_over(fwd: Vector3) -> void:
+	if not _near:
+		return
 	var front := global_position + fwd * 1.6 * signf(speed)
 	for n in get_tree().get_nodes_in_group("npc"):
 		if n.dead:
 			continue
-		if n.global_position.distance_to(front) < 2.2:
+		if n.global_position.distance_squared_to(front) < 4.84:
 			n.take_damage(absf(speed) * 7.0, Game.player if driver == "player" else self)
 	var p := Game.player
 	if driver != "player" and p and not p.dead and p.vehicle == null:
@@ -414,10 +446,14 @@ func _animate(delta: float) -> void:
 	body.rotation.x = lerpf(body.rotation.x, pitch, clampf(6.0 * delta, 0, 1))
 	# Brake and reverse lights
 	var brake_on := braking or (driver != "none" and absf(speed) < 0.3 and absf(throttle) < 0.05)
-	for t in model.tail:
-		t.material_override = Model.light_mat(Color(1.0, 0.05, 0.03), 4.0) if brake_on else Model.light_mat(Color(0.6, 0.02, 0.02), 0.9)
-	for r in model.reverse:
-		r.material_override = Model.light_mat(Color(1, 1, 1), 2.5) if gear < 0 and driver != "none" else r.get_meta("off")
+	var rev_on := gear < 0 and driver != "none"
+	var ls := (1 if brake_on else 0) + (2 if rev_on else 0)
+	if ls != _light_state:
+		_light_state = ls
+		for t in model.tail:
+			t.material_override = Model.light_mat(Color(1.0, 0.05, 0.03), 4.0) if brake_on else Model.light_mat(Color(0.6, 0.02, 0.02), 0.9)
+		for r in model.reverse:
+			r.material_override = Model.light_mat(Color(1, 1, 1), 2.5) if rev_on else r.get_meta("off")
 	if wheelspin > 0.3 and is_on_floor():
 		smoke_t -= delta
 		if smoke_t <= 0.0:
@@ -438,6 +474,9 @@ func _sound(delta: float) -> void:
 	if not running and driver == "none" and absf(speed) < 0.5:
 		engine_on = false
 		rpm = spec.idle
+	# Too far away to hear: don't spend time on it
+	if not _near:
+		running = false
 	engine_lo.stream_paused = not running
 	engine_hi.stream_paused = not running
 	if running:
@@ -449,7 +488,7 @@ func _sound(delta: float) -> void:
 				pop_t = randf_range(0.06, 0.25)
 				if model.exhaust.size() > 0:
 					Sfx.play("pop", global_transform * model.exhaust[randi() % model.exhaust.size()], -10.0, randf_range(0.85, 1.2), 5.0)
-	skid.stream_paused = not skidding
+	skid.stream_paused = not (skidding and _near)
 	if siren:
 		siren.stream_paused = not (driver == "police" and Game.stars() > 0)
 
@@ -692,8 +731,11 @@ func net_wreck() -> void:
 	pv *= 0.3
 	speed *= 0.3
 	var burnt := Game.mat(Color(0.12, 0.1, 0.09))
-	for p in model.painted:
-		p.material_override = burnt
+	var mm: MeshInstance3D = model.merged
+	for i in mm.mesh.get_surface_count():
+		var m := mm.mesh.surface_get_material(i)
+		if m is StandardMaterial3D and (m as StandardMaterial3D).clearcoat_enabled:
+			mm.set_surface_override_material(i, burnt)
 	for l in model.head + model.tail + model.beacons:
 		l.visible = false
 	for w in model.wheels:

@@ -56,6 +56,15 @@ func build(shirt: Color, pants: Color, skin: Color, hair: Color, hat := Color(0,
 	Game.box(Vector3(0.08, 0.14, 0.32), Vector3(0, 0, -0.1), Color(0.12, 0.12, 0.13), gun)
 	gun.visible = false
 	parts = {"head": head, "arm_l": arm_l, "arm_r": arm_r, "leg_l": leg_l, "leg_r": leg_r}
+	_draw_range(self, 140.0)
+
+
+## Don't draw people further away than this (they are tiny by then anyway).
+func _draw_range(n: Node, d: float) -> void:
+	for c in n.get_children():
+		if c is GeometryInstance3D:
+			c.visibility_range_end = d
+		_draw_range(c, d)
 
 
 func _limb(pivot: Vector3, size: Vector3, c: Color, end_c: Color) -> Node3D:

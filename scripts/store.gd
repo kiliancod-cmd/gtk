@@ -7,6 +7,7 @@ extends Area3D
 
 const NPC = preload("res://scripts/npc.gd")
 const Pickup = preload("res://scripts/pickup.gd")
+const Model = preload("res://scripts/car_model.gd")
 const BUNDLES := 4
 
 var store_name := "Shop"
@@ -74,8 +75,15 @@ func _interior() -> void:
 	lamp.omni_range = maxf(w, d) + 2.0
 	lamp.light_energy = 1.6
 	lamp.light_color = Color(1.0, 0.95, 0.85)
+	lamp.distance_fade_enabled = true
+	lamp.distance_fade_begin = 45.0
+	lamp.distance_fade_length = 10.0
 	add_child(lamp)
 	Game.box(Vector3(1.2, 0.08, 0.3), Vector3(0, 3.9, 0), Color(1, 1, 0.9), self, true)
+	# Bake the fittings into one mesh, only drawn when you're close
+	var m := Model.merge(self, {})
+	m.visibility_range_end = 70.0
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func _solid(size: Vector3, pos: Vector3, c: Color) -> void:

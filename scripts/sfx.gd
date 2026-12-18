@@ -33,8 +33,9 @@ func _ready() -> void:
 	# and pitch them to the current rpm (see car.gd _engine_mix)
 	streams["eng_car_lo"] = _wav(_engine_fire(1500.0, 4, 10, [[115.0, 50.0, 1.0], [265.0, 90.0, 0.75], [640.0, 200.0, 0.3]], 0.35, 1600.0, 0.08, 1.3), true, 0.8)
 	streams["eng_car_hi"] = _wav(_engine_fire(4500.0, 4, 30, [[130.0, 60.0, 1.0], [320.0, 110.0, 0.7], [900.0, 280.0, 0.3]], 0.35, 2200.0, 0.06, 1.3), true, 0.8)
-	streams["eng_sport_lo"] = _wav(_engine_fire(1500.0, 8, 10, [[68.0, 30.0, 1.0], [160.0, 55.0, 0.75], [470.0, 150.0, 0.3]], 0.35, 1800.0, 0.32, 1.6), true, 0.85)
-	streams["eng_sport_hi"] = _wav(_engine_fire(5000.0, 8, 32, [[110.0, 50.0, 1.0], [330.0, 110.0, 0.8], [720.0, 220.0, 0.4]], 0.45, 3000.0, 0.22, 1.7), true, 0.85)
+	# Big V8: low exhaust resonances, lumpy firing, not much hiss
+	streams["eng_sport_lo"] = _wav(_engine_fire(1500.0, 8, 10, [[48.0, 20.0, 1.0], [105.0, 36.0, 0.85], [260.0, 95.0, 0.25]], 0.22, 1100.0, 0.42, 1.9), true, 0.9)
+	streams["eng_sport_hi"] = _wav(_engine_fire(5000.0, 8, 32, [[80.0, 36.0, 1.0], [190.0, 70.0, 0.8], [470.0, 170.0, 0.3]], 0.16, 1300.0, 0.28, 1.5), true, 0.9)
 	streams["prop"] = _wav(_prop(), true, 0.8)
 	streams["pop"] = _wav(_pop(), false, 0.8)
 	streams["starter"] = _wav(_starter(4, 240.0), false, 0.7)

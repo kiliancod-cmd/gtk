@@ -169,7 +169,97 @@ static func build(car: Node3D, sports: bool, police: bool, style: int, paint: Co
 		_family(car, body, out, paint, style, false)
 	for r in out.reverse:
 		r.set_meta("off", r.material_override)
+	# Bake the fixed parts into a few meshes: far fewer things to draw
+	var keep := {}
+	for k in ["head", "tail", "reverse", "beacons"]:
+		for n in out[k]:
+			keep[n] = true
+			n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	out.merged = merge(body, keep)
+	out.painted = []
+	out.merged.visibility_range_end = 320.0
+	for w in out.wheels:
+		var wm := merge(w.spin, {})
+		wm.visibility_range_end = 160.0
+		wm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return out
+
+
+## Bakes every mesh under root (except the nodes in keep and their children)
+## into one mesh. Plain coloured parts share a material and keep their colour
+## as vertex colours; paint, glass, glowing and textured parts keep their own.
+static func merge(root: Node3D, keep: Dictionary) -> MeshInstance3D:
+	var parts: Array = []
+	_gather(root, Transform3D.IDENTITY, keep, parts)
+	var buckets := {}
+	for p in parts:
+		var mi: MeshInstance3D = p[0]
+		var xf: Transform3D = p[1]
+		var m: Material = mi.material_override
+		var key = m
+		var col := Color.WHITE
+		if m is StandardMaterial3D:
+			var sm: StandardMaterial3D = m
+			var plain: bool = not sm.emission_enabled and sm.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED 				and not sm.clearcoat_enabled and sm.albedo_texture == null
+			if plain:
+				key = "v%.1f_%.1f" % [snappedf(sm.metallic, 0.5), snappedf(sm.roughness, 0.25)]
+				col = sm.albedo_color
+		if not buckets.has(key):
+			buckets[key] = {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray(), "i": PackedInt32Array(), "m": m}
+		var b: Dictionary = buckets[key]
+		var arr := mi.mesh.surface_get_arrays(0)
+		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var norms: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+		var base: int = b.v.size()
+		var nb := xf.basis.inverse().transposed()
+		for k in verts.size():
+			b.v.append(xf * verts[k])
+			b.n.append((nb * norms[k]).normalized())
+			b.c.append(col)
+		var idx = arr[Mesh.ARRAY_INDEX]
+		if idx == null or idx.size() == 0:
+			for k in verts.size():
+				b.i.append(base + k)
+		else:
+			for k in idx:
+				b.i.append(base + k)
+		mi.get_parent().remove_child(mi)
+		mi.queue_free()
+	var am := ArrayMesh.new()
+	for key in buckets:
+		var b: Dictionary = buckets[key]
+		var a := []
+		a.resize(Mesh.ARRAY_MAX)
+		a[Mesh.ARRAY_VERTEX] = b.v
+		a[Mesh.ARRAY_NORMAL] = b.n
+		a[Mesh.ARRAY_COLOR] = b.c
+		a[Mesh.ARRAY_INDEX] = b.i
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		var mat: Material = b.m
+		if key is String:
+			var sm: StandardMaterial3D = b.m
+			mat = _mat("vc" + key, func(nm: StandardMaterial3D):
+				nm.vertex_color_use_as_albedo = true
+				nm.vertex_color_is_srgb = true
+				nm.metallic = sm.metallic
+				nm.roughness = sm.roughness)
+		am.surface_set_material(am.get_surface_count() - 1, mat)
+	var out := MeshInstance3D.new()
+	out.mesh = am
+	root.add_child(out)
+	return out
+
+
+static func _gather(n: Node, xf: Transform3D, keep: Dictionary, parts: Array) -> void:
+	for c in n.get_children():
+		if keep.has(c) or not (c is Node3D) or not c.visible:
+			continue
+		var cx: Transform3D = xf * (c as Node3D).transform
+		if c is MeshInstance3D:
+			if c.mesh != null and c.material_override != null and c.get_child_count() == 0 and c.mesh.get_surface_count() == 1:
+				parts.append([c, cx])
+		elif c.get_class() in ["Node3D", "StaticBody3D"]:
+			_gather(c, cx, keep, parts)
 
 
 ## Sedans, hatchbacks, SUVs, pickups and police cars share one recipe.

@@ -141,7 +141,11 @@ func _environment() -> void:
 	sun.light_energy = 1.5
 	sun.light_color = Color(1.0, 0.96, 0.88)
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 160.0
+	# Two shadow cascades instead of four: half the shadow drawing, looks the same
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_split_1 = 0.25
+	sun.directional_shadow_max_distance = 130.0
+	sun.directional_shadow_blend_splits = true
 	add_child(sun)
 
 
