@@ -48,10 +48,11 @@ What is shared: every player (in their own colour, with a name tag and a marker 
 - **Traffic and pedestrians:** cars follow the road grid and stop for obstacles. People walk the sidewalks and run from gunfire.
 - **Dismemberment:** a bullet can take off the head, arm or leg it hits; explosions and fast cars tear several parts off. Parts tumble away with a spray of blood, and bodies leave a spreading pool. Shooting a body keeps pulling it apart.
 - **Crime:** carjack drivers (F next to a car), mug people (E with a gun out), and hold up shops: walk inside, point your gun at the clerk behind the counter and keep it there. They put their hands up and throw bundles of cash at you. Look away for too long and they duck behind the counter. About half the time the clerk hits the alarm, which brings more heat. Shops pay more than people; the jewelry store and the bank pay the most.
-- **Cars:** regular cars, police cars, and fast sports cars (one is parked next to you at the start, a few more around town, and some drive in traffic).
-- **Sound:** all sound effects are generated in code when the game starts (footsteps, gunshots, explosions, engines that rev with speed, tire screeches, crashes, police sirens, plane propellers, shop alarms, cash pickups). No audio files needed.
+- **Cars:** sedans, hatchbacks, SUVs, pickups, police cars, and two kinds of sports car (a wedge-shaped supercar with a rear wing and a long-hood muscle car). One is parked next to you at the start, a few more around town, and some drive in traffic. Wheels spin and steer, bodies lean in corners and dip under braking, brake and reverse lights come on.
+- **Driving:** each car has an engine with a torque curve and an automatic gearbox that shifts up and down by itself (it holds gears longer when you floor it and kicks down when you need power). Press S to brake; once stopped, keep holding S to reverse. Space is the handbrake, for sliding round corners. Roughly: a family car does 0–80 km/h in 11 s and tops out near 95 km/h, the police manage 115 km/h, sports cars do 0–80 in 4 s and reach about 145 km/h. The dashboard shows speed, gear and rpm.
+- **Sound:** all sound effects are generated in code when the game starts (footsteps, gunshots, explosions, engines, tire screeches, crashes, police sirens, plane propellers, shop alarms, cash pickups). No audio files needed. Engines are built from individual cylinder firings (a four-cylinder for normal cars, a burbly V8 for sports cars), recorded at a low and a high rpm and blended to follow the engine's rpm, so you hear every gear change. Engines start with a starter motor, sports cars pop and crackle when you shift or lift off.
 - **Wanted level (0–5 stars):** police cars chase you, officers get out and shoot. Stay out of their sight to cool off.
-- **Airfield** east of the city with planes that can take off, crash, and fire rockets.
+- **Airfield** east of the city with small high-wing planes that can take off, crash, and fire rockets. The engine needs a moment to spool up; give it full throttle down the runway and pull up at about 90 km/h. The plane tops out around 160 km/h, climbing costs speed and diving gains it, and below about 70 km/h the wings stall and the nose drops (the HUD warns you). Bank to turn. Ailerons, elevator and rudder move with your controls, and the nav lights and strobes blink.
 - If you die you wake up at the clinic and pay 10% of your cash as a medical bill.
 
 ## Project layout
@@ -66,7 +67,8 @@ scripts/voxel_building.gd  destructible voxel buildings
 scripts/falling_chunk.gd   building pieces that break off and fall
 scripts/player.gd     on-foot player, weapons, robbing
 scripts/npc.gd        pedestrians and police officers
-scripts/car.gd        cars: player, traffic AI and police AI
+scripts/car.gd        cars: engine, gearbox, tyres, player, traffic AI and police AI
+scripts/car_model.gd  how each kind of car looks (also used for plane parts)
 scripts/plane.gd      airplanes
 scripts/camera_rig.gd third-person / chase camera
 scripts/hud.gd        HUD, minimap, messages
@@ -77,6 +79,7 @@ scripts/remote_player.gd  other players as seen on your screen
 scripts/menu.gd       start menu (menu.tscn is the first scene)
 tests/smoke.tscn      automated test that plays through the main features
 tests/perf.tscn       timing check: load time and the cost of explosions and collapses
+tests/drive.tscn      driving check: acceleration, gear changes, top speed, braking
 tests/net_test.gd     online test: a host and clients on one computer (commands at the top of the file)
 ```
 

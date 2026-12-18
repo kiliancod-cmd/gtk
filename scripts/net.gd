@@ -15,7 +15,7 @@ extends Node
 
 const PORT := 24565
 const MAX_PLAYERS := 4
-const VERSION := 2
+const VERSION := 3
 const SEND_RATE := 20.0
 const SLOT_COLORS := [Color(0.92, 0.32, 0.22), Color(0.2, 0.45, 0.95), Color(0.25, 0.75, 0.3), Color(0.95, 0.8, 0.15)]
 const SLOT_NAMES := ["red", "blue", "green", "yellow"]
@@ -303,8 +303,8 @@ static func kind_of(v: Node) -> String:
 	if v.has_method("is_plane"):
 		return "plane"
 	if v.police:
-		return "police"
-	return "sports" if v.sports else "car"
+		return "police:%d" % v.style
+	return ("sports:%d" if v.sports else "car:%d") % v.style
 
 
 static func paint_of(v: Node) -> Color:
@@ -357,7 +357,7 @@ func _physics_process(delta: float) -> void:
 		var moving: bool = v.driver == "player" or absf(v.speed) > 0.2 or not v.is_on_floor()
 		if moving or v.net_send_once:
 			v.net_send_once = false
-			var thr: float = v.throttle if v.has_method("is_plane") else 0.0
+			var thr: float = v.throttle
 			_vstate.rpc(key, v.global_transform, v.speed, thr)
 
 

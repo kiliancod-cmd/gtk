@@ -196,9 +196,11 @@ func _process(delta: float) -> void:
 	cross.visible = p.vehicle == null and not p.dead
 	if p.vehicle and p.vehicle.has_method("is_plane"):
 		var v: Node3D = p.vehicle
-		weapon_l.text = "Plane   throttle %d%%   %d km/h   altitude %d m" % [int(v.throttle * 100.0), int(v.speed * 3.6), int(v.global_position.y)]
+		var stall := "   STALL" if not v.is_on_floor() and v.speed < v.STALL + 3.0 else ""
+		weapon_l.text = "Plane   throttle %d%%   %d km/h   altitude %d m%s" % [int(v.throttle * 100.0), int(v.speed * 3.6), int(v.global_position.y), stall]
 	elif p.vehicle:
-		weapon_l.text = "%s   %d km/h" % [p.vehicle.kind_name(), int(absf(p.vehicle.speed) * 3.6)]
+		var c: Node3D = p.vehicle
+		weapon_l.text = "%s   %d km/h   %s   %d rpm" % [c.kind_name(), int(absf(c.speed) * 3.6), c.gear_name(), int(roundf(c.rpm / 50.0) * 50.0)]
 	else:
 		var w: Dictionary = p.weapon()
 		weapon_l.text = "%s   %d" % [w.name, w.ammo]

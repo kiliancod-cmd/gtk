@@ -76,7 +76,7 @@ func _ready() -> void:
 	Input.action_press("left")
 	await _wait(3.0)
 	await _shot("04_driving")
-	print("[test] ", car.kind_name(), " driver=", car.driver, " player dead=", p.dead, " wrecked=", car.wrecked, " speed=", car.speed, " pos=", car.global_position, " engine playing=", car.engine.playing, " paused=", car.engine.stream_paused)
+	print("[test] ", car.kind_name(), " driver=", car.driver, " player dead=", p.dead, " wrecked=", car.wrecked, " speed=", car.speed, " pos=", car.global_position, " gear=", car.gear, " rpm=", int(car.rpm), " engine paused=", car.engine_lo.stream_paused)
 	Input.action_release("left")
 	Input.action_release("forward")
 	p.exit_vehicle()
@@ -123,10 +123,15 @@ func _ready() -> void:
 	p._try_enter()
 	print("[test] in plane: ", p.vehicle == plane)
 	Input.action_press("throttle_up")
-	await _wait(5.0)
+	var t0 := 0.0
+	while plane.speed < plane.FLY and t0 < 20.0:
+		await _wait(0.25)
+		t0 += 0.25
+	print("[test] plane take-off speed reached after %.1fs (%d km/h)" % [t0, int(plane.speed * 3.6)])
 	Input.action_press("forward")
-	await _wait(1.2)
+	await _wait(1.5)
 	Input.action_release("forward")
+	await _wait(3.0)
 	Input.action_press("right")
 	await _wait(0.6)
 	Input.action_release("right")

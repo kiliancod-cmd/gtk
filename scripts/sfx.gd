@@ -29,9 +29,16 @@ func _ready() -> void:
 	streams["door"] = _wav(_thunk(), false, 0.7)
 	streams["cash"] = _wav(_chime(), false, 0.6)
 	streams["throw"] = _wav(_whoosh(0.35, 1.8), false, 0.5)
-	streams["engine"] = _wav(_engine(36.0, 0.5, 7, 0.12), true, 0.7)
-	streams["engine_sport"] = _wav(_engine(56.0, 0.5, 14, 0.2), true, 0.75)
-	streams["prop"] = _wav(_prop(), true, 0.75)
+	# Engines: each recorded at a low and a high rpm; cars fade between the two
+	# and pitch them to the current rpm (see car.gd _engine_mix)
+	streams["eng_car_lo"] = _wav(_engine_fire(1500.0, 4, 10, [[115.0, 50.0, 1.0], [265.0, 90.0, 0.75], [640.0, 200.0, 0.3]], 0.35, 1600.0, 0.08, 1.3), true, 0.8)
+	streams["eng_car_hi"] = _wav(_engine_fire(4500.0, 4, 30, [[130.0, 60.0, 1.0], [320.0, 110.0, 0.7], [900.0, 280.0, 0.3]], 0.35, 2200.0, 0.06, 1.3), true, 0.8)
+	streams["eng_sport_lo"] = _wav(_engine_fire(1500.0, 8, 10, [[68.0, 30.0, 1.0], [160.0, 55.0, 0.75], [470.0, 150.0, 0.3]], 0.35, 1800.0, 0.32, 1.6), true, 0.85)
+	streams["eng_sport_hi"] = _wav(_engine_fire(5000.0, 8, 32, [[110.0, 50.0, 1.0], [330.0, 110.0, 0.8], [720.0, 220.0, 0.4]], 0.45, 3000.0, 0.22, 1.7), true, 0.85)
+	streams["prop"] = _wav(_prop(), true, 0.8)
+	streams["pop"] = _wav(_pop(), false, 0.8)
+	streams["starter"] = _wav(_starter(4, 240.0), false, 0.7)
+	streams["starter_sport"] = _wav(_starter(8, 200.0), false, 0.8)
 	streams["siren"] = _wav(_siren(), true, 0.6)
 	streams["skid"] = _wav(_skid(), true, 0.5)
 	streams["alarm"] = _wav(_alarm(), true, 0.45)
@@ -257,33 +264,110 @@ func _whoosh(secs: float, pitch: float) -> PackedFloat32Array:
 	return s
 
 
-## Looping engine: integer number of cycles so the loop is seamless.
-func _engine(f0: float, secs: float, harmonics: int, rasp: float) -> PackedFloat32Array:
-	var s := _buf(secs)
-	var f := roundf(f0 * secs) / secs
-	var lp := 0.0
-	for i in s.size():
-		var t := float(i) / RATE
+## A running engine, built from its cylinder firings. Every firing is a pressure
+## pulse that rings the exhaust (a few damped resonances: res = [freq, decay, gain])
+## plus a burst of filtered noise. Cylinders differ a little in strength and timing
+## (uneven), which gives a V8 its burble. A whole number of engine cycles is made
+## and wrapped around, so the sound loops without a click.
+func _engine_fire(rpm: float, cyl: int, cycles: int, res: Array, noise: float, bright: float, uneven: float, drive: float) -> PackedFloat32Array:
+	var cycle := 120.0 / rpm                 # four-stroke: one cycle is two turns
+	var n := int(roundf(cycles * cycle * RATE))
+	var s := PackedFloat32Array()
+	s.resize(n)
+	var fires := cycles * cyl
+	var interval := float(n) / fires
+	# One pulse shape, reused for every firing
+	var plen := int(0.032 * RATE)
+	var shape := PackedFloat32Array()
+	shape.resize(plen)
+	for j in plen:
+		var t := float(j) / RATE
 		var v := 0.0
-		for k in range(1, harmonics + 1):
-			v += sin(TAU * f * k * t + k * k * 0.37) / pow(k, 0.85)
-		# cylinder firing: a pulse every half cycle
-		v *= 0.75 + 0.25 * sin(TAU * f * 0.5 * t)
-		lp += _a(1800.0) * (_rng.randf_range(-1.0, 1.0) - lp)
-		s[i] = tanh(v * 0.6) + lp * rasp * 4.0
+		for r in res:
+			v += sin(TAU * r[0] * t) * exp(-t * r[1]) * r[2]
+		shape[j] = v * (1.0 - exp(-t * 3000.0))
+	var weight: Array = []
+	var shift: Array = []
+	for c in cyl:
+		weight.append(1.0 + _rng.randf_range(-uneven, uneven))
+		shift.append(_rng.randf_range(-uneven, uneven) * 0.25 * interval)
+	var na := _a(bright)
+	for k in fires:
+		var start := int(k * interval + shift[k % cyl]) + n
+		var amp: float = weight[k % cyl] * _rng.randf_range(0.9, 1.1)
+		var lp := 0.0
+		for j in plen:
+			lp += na * (_rng.randf_range(-1.0, 1.0) - lp)
+			var idx := (start + j) % n
+			s[idx] += amp * (shape[j] + lp * noise * 3.0 * exp(-float(j) / RATE * 110.0))
+	# Take out the low rumble offset (twice round, so the loop point matches) and saturate
+	var hp := 0.0
+	var ha := _a(35.0)
+	for pass_i in 2:
+		for i in n:
+			hp += ha * (s[i] - hp)
+			if pass_i == 1:
+				s[i] = tanh((s[i] - hp) * drive)
 	return s
 
 
+## Propeller plane: a flat-four engine at 1200 rpm and the swish of two blades.
 func _prop() -> PackedFloat32Array:
-	var s := _buf(0.48)
-	var f := roundf(26.0 * 0.48) / 0.48
+	var s := _engine_fire(1200.0, 4, 8, [[85.0, 35.0, 1.0], [205.0, 70.0, 0.5], [600.0, 200.0, 0.2]], 0.3, 1400.0, 0.1, 1.2)
+	var n := s.size()
+	var blade_f := 1200.0 / 60.0 * 2.0
+	var lo := 0.0
+	var hi := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		var nz := _rng.randf_range(-1.0, 1.0)
+		hi += _a(1600.0) * (nz - hi)
+		lo += _a(400.0) * (nz - lo)
+		var chop := pow(absf(sin(PI * blade_f * t)), 6.0)
+		s[i] = s[i] * 0.75 + (hi - lo) * (0.3 + 1.6 * chop)
+	return s
+
+
+## Exhaust pop / backfire.
+func _pop() -> PackedFloat32Array:
+	var s := _buf(0.16)
+	var lp := 0.0
+	for i in s.size():
+		var t := float(i) / RATE
+		lp += _a(2600.0 * exp(-t * 20.0) + 300.0) * (_rng.randf_range(-1.0, 1.0) - lp)
+		s[i] = tanh((lp * 3.0 * exp(-t * 60.0) + sin(TAU * 75.0 * t) * exp(-t * 35.0) * 0.8) * 2.0)
+	return s
+
+
+## Starter motor cranking, then the engine catching and revving up for a moment.
+func _starter(cyl: int, whine: float) -> PackedFloat32Array:
+	var s := _buf(1.15)
+	var crank_end := 0.6
+	var lp := 0.0
+	var fire_ph := 0.0
+	var env := 0.0
 	for i in s.size():
 		var t := float(i) / RATE
 		var v := 0.0
-		for k in range(1, 11):
-			v += sin(TAU * f * k * t) / k
-		var blade := 0.6 + 0.4 * pow(absf(sin(PI * f * t)), 4.0)
-		s[i] = tanh(v * blade * 0.9) + _rng.randf_range(-0.08, 0.08)
+		if t < crank_end + 0.05:
+			var comp := 0.55 + 0.45 * sin(TAU * 7.5 * t)
+			var f := whine * (0.8 + 0.2 * comp)
+			v += (sin(TAU * f * t) + 0.5 * sin(TAU * f * 2.0 * t) + 0.25 * sin(TAU * f * 3.0 * t)) * 0.35 * comp
+			lp += _a(900.0) * (_rng.randf_range(-1.0, 1.0) - lp)
+			v += lp * 0.6 * comp
+			v *= clampf((crank_end + 0.05 - t) / 0.05, 0.0, 1.0)
+		if t > crank_end:
+			# Engine catches: firings speed up to a short rev, then settle
+			var tc := t - crank_end
+			var rpm := 700.0 + 1800.0 * sin(clampf(tc / 0.3, 0.0, 1.0) * PI * 0.5) * exp(-maxf(tc - 0.25, 0.0) * 4.0)
+			fire_ph += rpm / 60.0 * (cyl / 2.0) / RATE
+			if fire_ph >= 1.0:
+				fire_ph -= 1.0
+				env = 1.0
+			env *= exp(-90.0 / RATE)
+			v += sin(TAU * 90.0 * t) * env * 1.2 + _rng.randf_range(-1.0, 1.0) * env * 0.4
+			v *= clampf(1.0 - (t - 0.95) / 0.2, 0.0, 1.0)
+		s[i] = tanh(v * 1.4)
 	return s
 
 

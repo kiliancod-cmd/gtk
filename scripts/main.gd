@@ -46,14 +46,14 @@ func _ready() -> void:
 	# A car waiting right next to you (online: one for each player, in a row)
 	var base: Vector3 = city.corner_pos(city.SPAWN) + Vector3(-4.5, 0.3, 4)
 	for i in (Net.MAX_PLAYERS if Net.active else 1):
-		var start_car := _spawn_car(base + Vector3(-6.5 * i, 0, 0), "none", false, true, Car.SPORTS_COLORS[i * 2 % Car.SPORTS_COLORS.size()])
+		var start_car := _spawn_car(base + Vector3(-6.5 * i, 0, 0), "none", false, true, Car.SPORTS_COLORS[i * 2 % Car.SPORTS_COLORS.size()], i % 2)
 		start_car.rotation.y = PI / 2
 		_net_register(start_car, "start%d" % i)
 	# A few more sports cars parked along the curbs around town
 	var k := 0
 	for spot in [Vector2i(2, 3), Vector2i(9, 2), Vector2i(4, 9), Vector2i(10, 8), Vector2i(7, 11)]:
 		var p: Vector3 = city.intersection(spot) + Vector3(-4.5, 0.3, 12.0)
-		_net_register(_spawn_car(p, "none", false, true, Car.SPORTS_COLORS[(k * 3 + 1) % Car.SPORTS_COLORS.size()]), "park%d" % k)
+		_net_register(_spawn_car(p, "none", false, true, Car.SPORTS_COLORS[(k * 3 + 1) % Car.SPORTS_COLORS.size()], (k + 1) % 2), "park%d" % k)
 		k += 1
 	for i in PEDS:
 		_spawn_ped(_random_corner_far(0.0, 140.0))
@@ -67,7 +67,7 @@ func _ready() -> void:
 		c.position = _random_corner_far(30.0, 120.0)
 		add_child(c)
 	for i in city.plane_spots.size():
-		_net_register(_spawn_plane(city.plane_spots[i]), "plane%d" % i)
+		_net_register(_spawn_plane(city.plane_spots[i], i), "plane%d" % i)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	Game.say("Welcome to Cubeburg")
 	Game.say("Your car is right behind you. Press F to get in.")
@@ -93,13 +93,17 @@ func _net_register(v: Node3D, key: String) -> void:
 ## A vehicle another player has, which this computer had not seen yet.
 func net_spawn_vehicle(kind: String, paint: Color, xf: Transform3D) -> Node3D:
 	var v: Node3D
-	if kind == "plane":
+	var parts := kind.split(":")
+	if parts[0] == "plane":
 		v = Airplane.new()
+		v.paint = paint
 	else:
 		var c := Car.new()
-		c.police = kind == "police"
-		c.sports = kind == "sports"
+		c.police = parts[0] == "police"
+		c.sports = parts[0] == "sports"
 		c.paint = paint
+		if parts.size() > 1:
+			c.style = int(parts[1])
 		v = c
 	v.transform = xf
 	add_child(v)
@@ -167,8 +171,9 @@ func _spawn_ped(pos: Vector3) -> void:
 	add_child(n)
 
 
-func _spawn_car(pos: Vector3, drv: String, police: bool, sports := false, paint = null) -> Node3D:
+func _spawn_car(pos: Vector3, drv: String, police: bool, sports := false, paint = null, style := -1) -> Node3D:
 	var c := Car.new()
+	c.style = style
 	c.police = police
 	c.sports = sports and not police
 	c.driver = drv
@@ -202,8 +207,9 @@ func _spawn_traffic(min_d: float, max_d: float, police := false) -> void:
 		return
 
 
-func _spawn_plane(spot: Array) -> Node3D:
+func _spawn_plane(spot: Array, scheme := -1) -> Node3D:
 	var p := Airplane.new()
+	p.scheme = scheme if scheme >= 0 else randi() % Airplane.SCHEMES.size()
 	p.position = spot[0] + Vector3.UP * 0.05
 	p.rotation.y = spot[1]
 	add_child(p)
