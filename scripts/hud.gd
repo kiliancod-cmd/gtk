@@ -10,9 +10,9 @@ Left click  shoot          Right click  aim
 E  rob a person (stand in front of them)
 Shops: walk in, aim at the clerk, keep aiming
 F  get in / out of cars and planes
-Plane:  W/S throttle, mouse or arrows pitch,
-        A/D roll, Q/E rudder, click fires rockets
-        Pull up (mouse back) at speed to take off
+Plane:  Shift more power, Ctrl less power
+        W up, S down, A/D turn, Q/E rudder
+        Click fires rockets. Fast on the runway? Hold W
 Esc  free the mouse"""
 
 var money_l: Label

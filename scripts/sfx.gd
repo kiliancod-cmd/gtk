@@ -77,13 +77,14 @@ func play_ui(sound: String, vol := 0.0, pitch := 1.0) -> void:
 
 
 ## A looping sound that follows `parent`. Adjust its volume_db / pitch_scale each frame.
-func loop(parent: Node3D, sound: String, vol := 0.0, size := 6.0) -> AudioStreamPlayer3D:
+## Pass start = false for a sound you will start yourself with play().
+func loop(parent: Node3D, sound: String, vol := 0.0, size := 6.0, start := true) -> AudioStreamPlayer3D:
 	var p := AudioStreamPlayer3D.new()
 	p.stream = streams[sound]
 	p.volume_db = vol
 	p.unit_size = size
 	p.max_distance = size * 25.0
-	p.autoplay = true
+	p.autoplay = start
 	parent.add_child(p)
 	return p
 

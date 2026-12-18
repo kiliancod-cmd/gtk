@@ -1,11 +1,18 @@
 extends StaticBody3D
-## A destructible building made of 1 m voxels.
-## Only faces that touch empty space are meshed. After damage, anything no
-## longer connected to the ground breaks off and falls as a separate chunk.
+## A destructible building made of half-metre voxels.
+##
+## The building is split into chunks of CH³ voxels, each with its own mesh and
+## collision, so damage only rebuilds the chunks it touches. A chunk nobody has
+## damaged is still a solid box, so it only meshes its outside and collides as
+## a plain box. Support is checked on a coarse grid of 1 m cells: when a cell is
+## emptied, anything no longer connected to the ground breaks off and falls.
 
 const FallingChunk = preload("res://scripts/falling_chunk.gd")
 
-# Colour slots
+const VS := 0.5          # voxel size in metres
+const CH := 16           # chunk size in voxels
+
+# Colour slots. AUTO means "work it out from the facade pattern".
 const EMPTY := 0
 const WALL := 1
 const GLASS := 2
@@ -14,8 +21,9 @@ const CORE := 4
 const SHOP := 5
 const TRIM := 6
 const INSIDE := 7
+const AUTO := 9
 
-# Per face: normal, corner offset, edge u, edge v (u x v = -normal, Godot's clockwise front faces)
+# Per face: normal, corner offset, edge u, edge v (u x v = -normal, Godot's clockwise front faces), shade
 const FACES := [
 	[Vector3i(1, 0, 0), Vector3(1, 0, 0), Vector3(0, 0, 1), Vector3(0, 1, 0), 0.86],
 	[Vector3i(-1, 0, 0), Vector3(0, 0, 0), Vector3(0, 1, 0), Vector3(0, 0, 1), 0.86],
@@ -24,43 +32,60 @@ const FACES := [
 	[Vector3i(0, 0, 1), Vector3(0, 0, 1), Vector3(0, 1, 0), Vector3(1, 0, 0), 0.76],
 	[Vector3i(0, 0, -1), Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0), 0.76],
 ]
+const NEIGHBOURS := [Vector3i.ZERO, Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 1, 0),
+	Vector3i(0, -1, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]
 
 static var shared_mat: StandardMaterial3D
+# Rebuild time shared by all buildings each frame, so a big blast is spread
+# over a few frames instead of freezing the game
+const FRAME_BUDGET_USEC := 7000
+static var _budget_frame := -1
+static var _budget_used := 0
 
-var sx := 1
-var sy := 1
-var sz := 1
+var sx := 2
+var sy := 2
+var sz := 2
+var size_m := Vector3.ONE
 var data := PackedByteArray()
 var palette: Array = []
-var mesh_inst: MeshInstance3D
-var col_shape: CollisionShape3D
-var dirty := false
 var aabb_min := Vector3.ZERO
 var aabb_max := Vector3.ZERO
+# Chunks
+var ncx := 1
+var ncy := 1
+var ncz := 1
+var touched := PackedByteArray()      # 1 = damaged or carved: mesh every voxel
+var meshes: Array = []
+var shapes: Array = []
+var dirty := {}
+# Coarse 1 m support grid: solid voxel count per 2x2x2 cell
+var cw := 1
+var chh := 1
+var cd := 1
+var ccount := PackedByteArray()
+var cell_emptied := false
+var emptied_cells := PackedInt32Array()
+# Mesh being built
+var _v := PackedVector3Array()
+var _n := PackedVector3Array()
+var _c := PackedColorArray()
+var _ix := PackedInt32Array()
+var _f := PackedVector3Array()
 
 
 func setup(size: Vector3i, wall: Color, glass: Color, roof: Color) -> void:
-	sx = size.x
-	sy = size.y
-	sz = size.z
+	size_m = Vector3(size)
+	sx = size.x * 2
+	sy = size.y * 2
+	sz = size.z * 2
 	palette = [Color(), wall, glass, roof, wall.darkened(0.45), Color(1.0, 0.85, 0.45), wall.lightened(0.2), Color(0.88, 0.85, 0.76)]
 	data.resize(sx * sy * sz)
-	for y in sy:
-		for z in sz:
-			for x in sx:
-				var c := CORE
-				var ex := x == 0 or x == sx - 1
-				var ez := z == 0 or z == sz - 1
-				if y == sy - 1:
-					c = ROOF
-				elif ex or ez:
-					c = WALL
-					var h := z if ex else x
-					if y % 4 == 0 and y > 0:
-						c = TRIM
-					elif h % 3 == 1 and (y % 4 == 1 or y % 4 == 2) and not (ex and ez):
-						c = GLASS
-				data[_i(x, y, z)] = c
+	data.fill(AUTO)
+	cw = size.x
+	chh = size.y
+	cd = size.z
+	ccount.resize(cw * chh * cd)
+	ccount.fill(8)
 	collision_layer = Game.L_WORLD
 	collision_mask = 0
 	add_to_group("voxel")
@@ -68,22 +93,99 @@ func setup(size: Vector3i, wall: Color, glass: Color, roof: Color) -> void:
 		shared_mat = StandardMaterial3D.new()
 		shared_mat.vertex_color_use_as_albedo = true
 		shared_mat.roughness = 0.9
-	mesh_inst = MeshInstance3D.new()
-	mesh_inst.material_override = shared_mat
-	add_child(mesh_inst)
-	col_shape = CollisionShape3D.new()
-	add_child(col_shape)
 	aabb_min = position
-	aabb_max = position + Vector3(sx, sy, sz)
-	rebuild()
+	aabb_max = position + size_m
+	ncx = ceili(float(sx) / CH)
+	ncy = ceili(float(sy) / CH)
+	ncz = ceili(float(sz) / CH)
+	var n := ncx * ncy * ncz
+	touched.resize(n)
+	touched.fill(0)
+	for ci in n:
+		var mi := MeshInstance3D.new()
+		mi.material_override = shared_mat
+		add_child(mi)
+		meshes.append(mi)
+		var cs := CollisionShape3D.new()
+		add_child(cs)
+		shapes.append(cs)
+		_rebuild_chunk(ci)
 
 
-## Paint a glowing shop window and door on the z = 0 face, ground floor.
-func storefront(x0: int, x1: int) -> void:
-	for y in range(1, 4):
-		for x in range(maxi(x0, 1), mini(x1, sx - 1)):
-			data[_i(x, y, 0)] = SHOP
-	rebuild()
+# ---------------------------------------------------------------- voxel access
+
+func _i(x: int, y: int, z: int) -> int:
+	return x + sx * (z + sz * y)
+
+
+func solid(x: int, y: int, z: int) -> bool:
+	if x < 0 or y < 0 or z < 0 or x >= sx or y >= sy or z >= sz:
+		return false
+	return data[_i(x, y, z)] != EMPTY
+
+
+func _chunk_of(x: int, y: int, z: int) -> int:
+	return (x / CH) + ncx * ((z / CH) + ncz * (y / CH))
+
+
+## Colour slot of a solid voxel, working out the facade pattern for AUTO voxels.
+func color_index(x: int, y: int, z: int) -> int:
+	var v: int = data[_i(x, y, z)]
+	if v != AUTO:
+		return v
+	if y == sy - 1:
+		return ROOF
+	var ex := x == 0 or x == sx - 1
+	var ez := z == 0 or z == sz - 1
+	if not (ex or ez):
+		return CORE
+	var fy := y % 8
+	if fy == 0 and y > 0:
+		return TRIM
+	if ex and ez:
+		return WALL
+	var h := (z if ex else x) % 6
+	if (h == 2 or h == 3) and fy >= 3 and fy <= 6:
+		return GLASS
+	return WALL
+
+
+func _remove(x: int, y: int, z: int) -> void:
+	var i := _i(x, y, z)
+	if data[i] == EMPTY:
+		return
+	data[i] = EMPTY
+	var ci := (x >> 1) + cw * ((z >> 1) + cd * (y >> 1))
+	ccount[ci] -= 1
+	if ccount[ci] == 0:
+		cell_emptied = true
+		emptied_cells.append(ci)
+	# This chunk, and any neighbouring chunk that can now see into the hole
+	for o in NEIGHBOURS:
+		var nx: int = x + o.x
+		var ny: int = y + o.y
+		var nz: int = z + o.z
+		if nx < 0 or ny < 0 or nz < 0 or nx >= sx or ny >= sy or nz >= sz:
+			continue
+		var c := _chunk_of(nx, ny, nz)
+		touched[c] = 1
+		dirty[c] = true
+
+
+func _paint(x: int, y: int, z: int, v: int) -> void:
+	if solid(x, y, z):
+		data[_i(x, y, z)] = v
+		dirty[_chunk_of(x, y, z)] = true
+
+
+# ---------------------------------------------------------------- shop rooms
+
+## Glowing shop windows on the z = 0 face (voxel coordinates, inclusive).
+func storefront(x0: int, x1: int, y0: int, y1: int) -> void:
+	for y in range(y0, y1 + 1):
+		for x in range(maxi(x0, 1), mini(x1, sx - 2) + 1):
+			_paint(x, y, 0, SHOP)
+	_flush()
 
 
 ## Hollow out a ground-floor room (inclusive voxel ranges) with a door in the z = 0 wall.
@@ -96,38 +198,183 @@ func carve_room(x0: int, x1: int, z0: int, z1: int, h: int, dx0: int, dx1: int, 
 				var inside := x >= x0 and x <= x1 and z >= z0 and z <= z1 and y < h
 				var shell := x == 0 or z == 0 or x == sx - 1 or z == sz - 1 or y == sy - 1
 				if inside:
-					data[_i(x, y, z)] = EMPTY
+					_remove(x, y, z)
 				elif not shell:
-					data[_i(x, y, z)] = INSIDE
+					_paint(x, y, z, INSIDE)
 	for y in range(0, dh):
 		for x in range(dx0, dx1 + 1):
-			data[_i(x, y, 0)] = EMPTY
-	rebuild()
+			_remove(x, y, 0)
+	cell_emptied = false   # a room never disconnects anything
+	emptied_cells.clear()
+	_flush()
 
 
-func _i(x: int, y: int, z: int) -> int:
-	return x + sx * (z + sz * y)
+func _flush() -> void:
+	for c in dirty.keys():
+		_rebuild_chunk(c)
+	dirty.clear()
 
 
-func solid(x: int, y: int, z: int) -> bool:
-	if x < 0 or y < 0 or z < 0 or x >= sx or y >= sy or z >= sz:
-		return false
-	return data[_i(x, y, z)] != EMPTY
-
+# ---------------------------------------------------------------- meshing
 
 func _process(_delta: float) -> void:
-	if dirty:
-		dirty = false
+	if dirty.is_empty():
+		return
+	if cell_emptied:
+		cell_emptied = false
 		_collapse()
-		rebuild()
+	var frame := Engine.get_process_frames()
+	if frame != _budget_frame:
+		_budget_frame = frame
+		_budget_used = 0
+	# Always make some progress, then stop once the frame's budget is spent
+	var did_one := false
+	for c in dirty.keys():
+		if did_one and _budget_used >= FRAME_BUDGET_USEC:
+			break
+		var t := Time.get_ticks_usec()
+		_rebuild_chunk(c)
+		dirty.erase(c)
+		_budget_used += Time.get_ticks_usec() - t
+		did_one = true
 
 
-static func build_arrays(d: PackedByteArray, w: int, h: int, dp: int, pal: Array, offset: Vector3) -> Array:
+func _rebuild_chunk(ci: int) -> void:
+	var cx := ci % ncx
+	var cz := (ci / ncx) % ncz
+	var cy := ci / (ncx * ncz)
+	var x0 := cx * CH
+	var y0 := cy * CH
+	var z0 := cz * CH
+	var x1 := mini(x0 + CH, sx)
+	var y1 := mini(y0 + CH, sy)
+	var z1 := mini(z0 + CH, sz)
+	_v = PackedVector3Array()
+	_n = PackedVector3Array()
+	_c = PackedColorArray()
+	_ix = PackedInt32Array()
+	_f = PackedVector3Array()
+	var full := touched[ci] == 1
+	if full:
+		var layer := sx * sz
+		for y in range(y0, y1):
+			for z in range(z0, z1):
+				var row := sx * (z + sz * y)
+				for x in range(x0, x1):
+					var i := row + x
+					if data[i] == EMPTY:
+						continue
+					var px := x < sx - 1 and data[i + 1] != EMPTY
+					var nx := x > 0 and data[i - 1] != EMPTY
+					var py := y < sy - 1 and data[i + layer] != EMPTY
+					var ny := y == 0 or data[i - layer] != EMPTY
+					var pz := z < sz - 1 and data[i + sx] != EMPTY
+					var nz := z > 0 and data[i - sx] != EMPTY
+					if px and nx and py and ny and pz and nz:
+						continue
+					var c := color_index(x, y, z)
+					if not px: _quad(x, y, z, 0, c, 1, true)
+					if not nx: _quad(x, y, z, 1, c, 1, true)
+					if not py: _quad(x, y, z, 2, c, 1, true)
+					if not ny: _quad(x, y, z, 3, c, 1, true)
+					if not pz: _quad(x, y, z, 4, c, 1, true)
+					if not nz: _quad(x, y, z, 5, c, 1, true)
+	else:
+		# Untouched: still a solid box, so only the outside of the building shows.
+		# Neighbouring cells of the same colour along a row become one long quad.
+		for y in range(y0, y1):
+			if x0 == 0:
+				_run_z(0, y, z0, z1, 1)
+			if x1 == sx:
+				_run_z(sx - 1, y, z0, z1, 0)
+			if z0 == 0:
+				_run_x(y, 0, x0, x1, 5)
+			if z1 == sz:
+				_run_x(y, sz - 1, x0, x1, 4)
+		if y1 == sy:
+			for z in range(z0, z1):
+				_run_x(sy - 1, z, x0, x1, 2)
+	var mi: MeshInstance3D = meshes[ci]
+	var cs: CollisionShape3D = shapes[ci]
+	if _v.is_empty():
+		mi.mesh = null
+		cs.shape = null
+		return
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = _v
+	arr[Mesh.ARRAY_NORMAL] = _n
+	arr[Mesh.ARRAY_COLOR] = _c
+	arr[Mesh.ARRAY_INDEX] = _ix
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	mi.mesh = am
+	if full:
+		var shape := ConcavePolygonShape3D.new()
+		shape.set_faces(_f)
+		cs.shape = shape
+		cs.position = Vector3.ZERO
+	else:
+		var bs := BoxShape3D.new()
+		bs.size = Vector3(x1 - x0, y1 - y0, z1 - z0) * VS
+		cs.shape = bs
+		cs.position = Vector3(x0 + x1, y0 + y1, z0 + z1) * VS * 0.5
+
+
+func _run_z(x: int, y: int, za: int, zb: int, f: int) -> void:
+	var z := za
+	while z < zb:
+		var c := color_index(x, y, z)
+		var e := z + 1
+		while e < zb and color_index(x, y, e) == c:
+			e += 1
+		_quad(x, y, z, f, c, e - z, false)
+		z = e
+
+
+func _run_x(y: int, z: int, xa: int, xb: int, f: int) -> void:
+	var x := xa
+	while x < xb:
+		var c := color_index(x, y, z)
+		var e := x + 1
+		while e < xb and color_index(e, y, z) == c:
+			e += 1
+		_quad(x, y, z, f, c, e - x, false)
+		x = e
+
+
+## One face of voxel (x, y, z) in colour slot c, stretched over n voxels along
+## the row (z for X faces, x for the others).
+func _quad(x: int, y: int, z: int, f: int, c: int, n: int, with_faces: bool) -> void:
+	var fd: Array = FACES[f]
+	var col: Color = palette[c] * fd[4]
+	col.a = 1.0
+	var p: Vector3 = (Vector3(x, y, z) + fd[1]) * VS
+	var u: Vector3 = fd[2] * VS
+	var v: Vector3 = fd[3] * VS
+	if f == 1 or f == 4:
+		v *= n
+	else:
+		u *= n
+	var s := _v.size()
+	var p1 := p + u
+	var p2 := p + u + v
+	var p3 := p + v
+	_v.append_array([p, p1, p2, p3])
+	var nn := Vector3(fd[0])
+	_n.append_array([nn, nn, nn, nn])
+	_c.append_array([col, col, col, col])
+	_ix.append_array([s, s + 1, s + 2, s, s + 2, s + 3])
+	if with_faces:
+		_f.append_array([p, p1, p2, p, p2, p3])
+
+
+## Mesh arrays for a compact block of colour slots (used by falling pieces).
+static func build_arrays(d: PackedByteArray, w: int, h: int, dp: int, pal: Array, offset: Vector3, vs := VS) -> Array:
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
 	var cols := PackedColorArray()
 	var idx := PackedInt32Array()
-	var faces := PackedVector3Array()
 	for y in h:
 		for z in dp:
 			for x in w:
@@ -135,166 +382,185 @@ static func build_arrays(d: PackedByteArray, w: int, h: int, dp: int, pal: Array
 				if c == 0:
 					continue
 				var base: Color = pal[c]
-				# Small per-voxel variation keeps big walls from looking flat
-				var jitter := 1.0 - float((x * 7 + y * 13 + z * 5) % 5) * 0.025
 				for f in FACES:
 					var n: Vector3i = f[0]
 					var nx := x + n.x
 					var ny := y + n.y
 					var nz := z + n.z
-					if ny < 0:
-						continue
 					if nx >= 0 and ny >= 0 and nz >= 0 and nx < w and ny < h and nz < dp:
 						if d[nx + w * (nz + dp * ny)] != 0:
 							continue
-					var p: Vector3 = Vector3(x, y, z) + f[1] + offset
-					var u: Vector3 = f[2]
-					var v: Vector3 = f[3]
-					var col: Color = base * (f[4] * jitter)
+					var p: Vector3 = (Vector3(x, y, z) + f[1]) * vs + offset
+					var u: Vector3 = f[2] * vs
+					var v: Vector3 = f[3] * vs
+					var col: Color = base * f[4]
 					col.a = 1.0
 					var s := verts.size()
-					var p1 := p + u
-					var p2 := p + u + v
-					var p3 := p + v
-					verts.append_array([p, p1, p2, p3])
+					verts.append_array([p, p + u, p + u + v, p + v])
 					var nn := Vector3(n)
 					norms.append_array([nn, nn, nn, nn])
 					cols.append_array([col, col, col, col])
 					idx.append_array([s, s + 1, s + 2, s, s + 2, s + 3])
-					faces.append_array([p, p1, p2, p, p2, p3])
-	return [verts, norms, cols, idx, faces]
+	return [verts, norms, cols, idx]
 
 
-func rebuild() -> void:
-	var r := build_arrays(data, sx, sy, sz, palette, Vector3.ZERO)
-	var verts: PackedVector3Array = r[0]
-	if verts.is_empty():
-		mesh_inst.mesh = null
-		col_shape.shape = null
-		return
-	var arr := []
-	arr.resize(Mesh.ARRAY_MAX)
-	arr[Mesh.ARRAY_VERTEX] = verts
-	arr[Mesh.ARRAY_NORMAL] = r[1]
-	arr[Mesh.ARRAY_COLOR] = r[2]
-	arr[Mesh.ARRAY_INDEX] = r[3]
-	var am := ArrayMesh.new()
-	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	mesh_inst.mesh = am
-	var shape := ConcavePolygonShape3D.new()
-	shape.set_faces(r[4])
-	col_shape.shape = shape
+# ---------------------------------------------------------------- damage
 
-
-## Remove all voxels within radius r of a world point. Returns how many went.
+## Remove all voxels within r metres of a world point. Returns how many went.
 func destroy_sphere(world_pos: Vector3, r: float) -> int:
-	var lp := world_pos - global_position
-	var x0 := maxi(0, floori(lp.x - r))
-	var x1 := mini(sx - 1, ceili(lp.x + r))
-	var y0 := maxi(0, floori(lp.y - r))
-	var y1 := mini(sy - 1, ceili(lp.y + r))
-	var z0 := maxi(0, floori(lp.z - r))
-	var z1 := mini(sz - 1, ceili(lp.z + r))
+	var lp := (world_pos - global_position) / VS
+	var rv := r / VS
+	var x0 := maxi(0, floori(lp.x - rv))
+	var x1 := mini(sx - 1, ceili(lp.x + rv))
+	var y0 := maxi(0, floori(lp.y - rv))
+	var y1 := mini(sy - 1, ceili(lp.y + rv))
+	var z0 := maxi(0, floori(lp.z - rv))
+	var z1 := mini(sz - 1, ceili(lp.z + rv))
 	var removed := 0
-	var r2 := r * r
+	var r2 := rv * rv
 	for y in range(y0, y1 + 1):
 		for z in range(z0, z1 + 1):
 			for x in range(x0, x1 + 1):
-				var i := _i(x, y, z)
-				var c: int = data[i]
-				if c == EMPTY:
+				if data[_i(x, y, z)] == EMPTY:
 					continue
 				var cp := Vector3(x + 0.5, y + 0.5, z + 0.5)
 				if cp.distance_squared_to(lp) <= r2:
-					data[i] = EMPTY
-					removed += 1
-					if randf() < 0.22:
+					if randf() < 0.035:
 						var push := (cp - lp).normalized() * randf_range(4, 10) + Vector3.UP * 4
-						Game.debris(global_position + cp, palette[c], push, 0.7)
-	if removed > 0:
-		dirty = true
+						Game.debris(global_position + cp * VS, palette[color_index(x, y, z)], push, 0.45)
+					_remove(x, y, z)
+					removed += 1
 	return removed
 
 
-## A bullet knocks out a single voxel.
+## A bullet knocks a small bite out of the wall.
 func chip(hit_pos: Vector3, normal: Vector3) -> void:
-	var lp := hit_pos - normal * 0.5 - global_position
-	var x := floori(lp.x)
-	var y := floori(lp.y)
-	var z := floori(lp.z)
-	if not solid(x, y, z):
-		return
-	var c: int = data[_i(x, y, z)]
-	if c == CORE and randf() < 0.5:
-		return
-	data[_i(x, y, z)] = EMPTY
-	Game.debris(global_position + Vector3(x, y, z) + Vector3.ONE * 0.5, palette[c], normal * 3 + Vector3.UP * 2, 0.5)
-	dirty = true
+	var lp := (hit_pos - normal * 0.2 - global_position) / VS
+	var hit := 0
+	for y in range(floori(lp.y) - 1, floori(lp.y) + 2):
+		for z in range(floori(lp.z) - 1, floori(lp.z) + 2):
+			for x in range(floori(lp.x) - 1, floori(lp.x) + 2):
+				if not solid(x, y, z):
+					continue
+				if Vector3(x + 0.5, y + 0.5, z + 0.5).distance_squared_to(lp) > 1.3:
+					continue
+				if hit == 0:
+					Game.debris(global_position + Vector3(x + 0.5, y + 0.5, z + 0.5) * VS,
+						palette[color_index(x, y, z)], normal * 3 + Vector3.UP * 2, 0.22)
+				_remove(x, y, z)
+				hit += 1
 
 
-## Flood fill from the ground; whatever is not reached breaks off and falls.
+## Check what was attached to the cells that were just emptied. From each
+## neighbour, search for the ground, trying downward moves first (in a standing
+## building that takes a few dozen steps). Anything that cannot reach the ground
+## breaks off.
 func _collapse() -> void:
-	var n := data.size()
-	var seen := PackedByteArray()
-	seen.resize(n)
-	var queue := PackedInt32Array()
-	for z in sz:
-		for x in sx:
-			var i := _i(x, 0, z)
-			if data[i] != EMPTY:
-				seen[i] = 1
-				queue.append(i)
-	var head := 0
-	var plane := sx * sz
-	while head < queue.size():
-		var i := queue[head]
-		head += 1
-		var x := i % sx
-		var z := (i / sx) % sz
-		var y := i / plane
-		for k in 6:
-			var j := -1
-			if k == 0 and x > 0:
-				j = i - 1
-			elif k == 1 and x < sx - 1:
-				j = i + 1
-			elif k == 2 and z > 0:
-				j = i - sx
-			elif k == 3 and z < sz - 1:
-				j = i + sx
-			elif k == 4 and y > 0:
-				j = i - plane
-			elif k == 5 and y < sy - 1:
-				j = i + plane
-			if j >= 0 and seen[j] == 0 and data[j] != EMPTY:
-				seen[j] = 1
-				queue.append(j)
-	if queue.size() == _count_solid():
-		return
-	# Move every unreached voxel into a falling chunk.
-	var loose := PackedByteArray()
-	loose.resize(n)
-	var count := 0
+	var plane := cw * cd
+	var n := ccount.size()
+	var mark := PackedInt32Array()     # which search visited a cell
+	mark.resize(n)
+	var grounded := PackedByteArray()
+	grounded.resize(n)
+	var seeds := PackedInt32Array()
+	for e in emptied_cells:
+		var ex := e % cw
+		var ez := (e / cw) % cd
+		var ey := e / plane
+		if ey < chh - 1: seeds.append(e + plane)
+		if ey > 0: seeds.append(e - plane)
+		if ex > 0: seeds.append(e - 1)
+		if ex < cw - 1: seeds.append(e + 1)
+		if ez > 0: seeds.append(e - cw)
+		if ez < cd - 1: seeds.append(e + cw)
+	emptied_cells.clear()
+	var search := 0
+	for s in seeds:
+		if ccount[s] == 0 or grounded[s] == 1 or mark[s] != 0:
+			continue
+		search += 1
+		var seen := PackedInt32Array([s])
+		var stack := PackedInt32Array([s])
+		mark[s] = search
+		var found := false
+		while not stack.is_empty():
+			var i := stack[stack.size() - 1]
+			stack.resize(stack.size() - 1)
+			if i < plane:
+				found = true
+				break
+			var x := i % cw
+			var z := (i / cw) % cd
+			var y := i / plane
+			# Pushed last = tried first: down, then sideways, then up
+			var nb := PackedInt32Array()
+			if y < chh - 1: nb.append(i + plane)
+			if x > 0: nb.append(i - 1)
+			if x < cw - 1: nb.append(i + 1)
+			if z > 0: nb.append(i - cw)
+			if z < cd - 1: nb.append(i + cw)
+			nb.append(i - plane)
+			for j in nb:
+				if ccount[j] > 0 and mark[j] != search:
+					if grounded[j] == 1:
+						found = true
+						break
+					mark[j] = search
+					seen.append(j)
+					stack.append(j)
+			if found:
+				break
+		if found:
+			for i in seen:
+				grounded[i] = 1
+		else:
+			_break_off(seen)
+
+
+## Move a set of coarse cells out of the building into a falling piece.
+func _break_off(cells: PackedInt32Array) -> void:
+	var plane := cw * cd
 	var lo := Vector3i(sx, sy, sz)
 	var hi := Vector3i(-1, -1, -1)
-	for i in n:
-		if data[i] != EMPTY and seen[i] == 0:
-			loose[i] = data[i]
-			data[i] = EMPTY
-			count += 1
-			var p := Vector3i(i % sx, i / plane, (i / sx) % sz)
-			lo = Vector3i(mini(lo.x, p.x), mini(lo.y, p.y), mini(lo.z, p.z))
-			hi = Vector3i(maxi(hi.x, p.x), maxi(hi.y, p.y), maxi(hi.z, p.z))
+	var corners: Array[Vector3i] = []
+	for i in cells:
+		var c := Vector3i((i % cw) * 2, (i / plane) * 2, ((i / cw) % cd) * 2)
+		corners.append(c)
+		lo = Vector3i(mini(lo.x, c.x), mini(lo.y, c.y), mini(lo.z, c.z))
+		hi = Vector3i(maxi(hi.x, c.x + 1), maxi(hi.y, c.y + 1), maxi(hi.z, c.z + 1))
+	var w := hi.x - lo.x + 1
+	var h := hi.y - lo.y + 1
+	var dp := hi.z - lo.z + 1
+	var block := PackedByteArray()
+	block.resize(w * h * dp)
+	var count := 0
+	for k in corners.size():
+		var c := corners[k]
+		for oy in 2:
+			for oz in 2:
+				for ox in 2:
+					var x: int = c.x + ox
+					var y: int = c.y + oy
+					var z: int = c.z + oz
+					var i := _i(x, y, z)
+					if data[i] == EMPTY:
+						continue
+					block[(x - lo.x) + w * ((z - lo.z) + dp * (y - lo.y))] = color_index(x, y, z)
+					data[i] = EMPTY
+					count += 1
+		ccount[cells[k]] = 0
+		# The cell's chunk, and the chunks next to it that can now see the gap
+		for o in NEIGHBOURS:
+			var nx: int = c.x + (2 if o.x > 0 else o.x)
+			var ny: int = c.y + (2 if o.y > 0 else o.y)
+			var nz: int = c.z + (2 if o.z > 0 else o.z)
+			if nx < 0 or ny < 0 or nz < 0 or nx >= sx or ny >= sy or nz >= sz:
+				continue
+			var ch := _chunk_of(nx, ny, nz)
+			touched[ch] = 1
+			dirty[ch] = true
 	if count == 0:
 		return
 	var chunk := FallingChunk.new()
 	get_parent().add_child(chunk)
-	chunk.setup(loose, sx, sy, sz, palette, global_position, lo, hi + Vector3i.ONE, count)
-
-
-func _count_solid() -> int:
-	var c := 0
-	for v in data:
-		if v != EMPTY:
-			c += 1
-	return c
+	chunk.setup(block, w, h, dp, palette, global_position + Vector3(lo) * VS, count)

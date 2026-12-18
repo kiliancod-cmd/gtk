@@ -170,13 +170,17 @@ func _block(bx: int, bz: int) -> void:
 func _shop(b: Node3D, sxz: Vector2i) -> void:
 	var info: Array = SHOPS[_shop_i % SHOPS.size()]
 	_shop_i += 1
-	var mid := sxz.x / 2
-	b.storefront(mid - 3, mid + 3)
-	# Walk-in room behind the shop window, with a 3-wide door
-	var rx0 := maxi(1, mid - 4)
-	var rx1 := mini(sxz.x - 2, mid + 4)
-	var rz1 := mini(sxz.y - 2, 8)
-	b.carve_room(rx0, rx1, 1, rz1, 4, mid - 1, mid + 1, 3)
+	var mid := sxz.x / 2.0
+	# Everything below is in half-metre voxels
+	var vx := sxz.x * 2
+	var vz := sxz.y * 2
+	var vm := vx / 2
+	b.storefront(vm - 6, vm + 5, 2, 7)
+	# Walk-in room behind the shop window, with a 3 m wide door
+	var rx0 := maxi(1, vm - 9)
+	var rx1 := mini(vx - 2, vm + 8)
+	var rz1 := mini(vz - 2, 17)
+	b.carve_room(rx0, rx1, 1, rz1, 8, vm - 3, vm + 2, 6)
 	var lbl := Label3D.new()
 	lbl.text = info[0]
 	lbl.font_size = 96
@@ -191,9 +195,9 @@ func _shop(b: Node3D, sxz: Vector2i) -> void:
 	var s := Store.new()
 	s.store_name = info[0]
 	s.payout = info[1]
-	s.w = rx1 - rx0 + 1
-	s.d = rz1
-	s.position = b.position + Vector3((rx0 + rx1 + 1) * 0.5, 0, (1 + rz1 + 1) * 0.5)
+	s.w = (rx1 - rx0 + 1) * 0.5
+	s.d = rz1 * 0.5
+	s.position = b.position + Vector3((rx0 + rx1 + 1) * 0.25, 0, (1 + rz1 + 1) * 0.25)
 	add_child(s)
 
 

@@ -8,14 +8,38 @@ var size := Vector3.ONE
 var crushed := {}
 
 
-func setup(d: PackedByteArray, w: int, h: int, dp: int, pal: Array, origin: Vector3, lo: Vector3i, hi: Vector3i, count: int) -> void:
+## d is a compact block of colour slots, w x h x dp voxels; origin is its world-space minimum corner.
+func setup(d: PackedByteArray, w: int, h: int, dp: int, pal: Array, origin: Vector3, count: int) -> void:
 	collision_layer = Game.L_DEBRIS
 	collision_mask = Game.L_WORLD | Game.L_VEHICLE
-	size = Vector3(hi - lo)
-	var center := Vector3(lo) + size * 0.5
-	mass = maxf(count * 0.3, 5.0)
+	size = Vector3(w, h, dp) * VB.VS
+	var center := size * 0.5
+	mass = maxf(count * 0.04, 5.0)
 	global_position = origin + center
-	var r := VB.build_arrays(d, w, h, dp, pal, -center)
+	var r: Array
+	if count > 12000:
+		# A big piece (a whole tower top) is meshed with 1 m blocks to keep it quick
+		var w2 := (w + 1) / 2
+		var h2 := (h + 1) / 2
+		var d2 := (dp + 1) / 2
+		var c2 := PackedByteArray()
+		c2.resize(w2 * h2 * d2)
+		for y in h2:
+			for z in d2:
+				for x in w2:
+					var v := 0
+					for o in 8:
+						var xx := x * 2 + (o & 1)
+						var yy := y * 2 + ((o >> 1) & 1)
+						var zz := z * 2 + (o >> 2)
+						if xx < w and yy < h and zz < dp:
+							v = d[xx + w * (zz + dp * yy)]
+							if v != 0:
+								break
+					c2[x + w2 * (z + d2 * y)] = v
+		r = VB.build_arrays(c2, w2, h2, d2, pal, -center, VB.VS * 2.0)
+	else:
+		r = VB.build_arrays(d, w, h, dp, pal, -center)
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = r[0]
@@ -36,6 +60,13 @@ func setup(d: PackedByteArray, w: int, h: int, dp: int, pal: Array, origin: Vect
 	add_child(cs)
 	# A gentle random tip so towers topple instead of dropping straight down.
 	angular_velocity = Vector3(randf_range(-0.4, 0.4), 0, randf_range(-0.4, 0.4))
+	# A tall piece leans over its narrow side, enough to topple when it lands
+	if size.y > 1.5 * minf(size.x, size.z):
+		var tip := randf_range(0.7, 1.0) * (1.0 if randf() < 0.5 else -1.0)
+		if size.z < size.x:
+			angular_velocity.x = tip
+		else:
+			angular_velocity.z = tip
 	linear_velocity = Vector3(randf_range(-1, 1), 0, randf_range(-1, 1))
 
 

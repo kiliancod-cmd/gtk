@@ -30,16 +30,16 @@ func _ready() -> void:
 	# Big explosion at the base of a tall building -> collapse
 	var tallest = Game.city.buildings[0]
 	for b in Game.city.buildings:
-		if b.sy > tallest.sy:
+		if b.size_m.y > tallest.size_m.y:
 			tallest = b
-	p.global_position = tallest.global_position + Vector3(tallest.sx * 0.5, 0.2, -40)
+	p.global_position = tallest.global_position + Vector3(tallest.size_m.x * 0.5, 0.2, -70)
 	Game.cam_rig.yaw = PI
 	Game.cam_rig.pitch = 0.05
 	await _wait(0.5)
 	var x := 0.5
-	while x < tallest.sx:
+	while x < tallest.size_m.x:
 		var z := 0.5
-		while z < tallest.sz:
+		while z < tallest.size_m.z:
 			Game.explode(tallest.global_position + Vector3(x, 1.0, z), 3.5, 0.0, p)
 			z += 3.0
 		x += 3.0
@@ -48,7 +48,9 @@ func _ready() -> void:
 	await _shot("02_collapse")
 	await _wait(1.5)
 	await _shot("02b_collapse")
-	print("[test] chunks falling: ", get_tree().get_nodes_in_group("voxel").size())
+	await _wait(2.0)
+	await _shot("02c_collapse")
+	print("[test] falling pieces: ", Game.city.get_children().filter(func(c): return c is RigidBody3D).size(), " tallest building solid voxels left in bottom layer: ", tallest.ccount.slice(0, tallest.cw * tallest.cd).count(8))
 	await _wait(2.0)
 
 	# Wanted level -> police
@@ -119,11 +121,21 @@ func _ready() -> void:
 	await _wait(0.3)
 	p._try_enter()
 	print("[test] in plane: ", p.vehicle == plane)
-	Input.action_press("forward")
+	Input.action_press("throttle_up")
 	await _wait(5.0)
-	Input.action_press("pitch_up")
+	Input.action_press("forward")
 	await _wait(1.2)
-	Input.action_release("pitch_up")
+	Input.action_release("forward")
+	Input.action_press("right")
+	await _wait(0.6)
+	Input.action_release("right")
+	var bank_after_turn: float = plane.global_transform.basis.x.y
+	await _wait(2.0)
+	print("[test] plane bank while turning=", bank_after_turn, " after letting go=", plane.global_transform.basis.x.y)
+	Input.action_press("throttle_down")
+	await _wait(0.5)
+	Input.action_release("throttle_down")
+	print("[test] throttle after Ctrl=", plane.throttle)
 	await _wait(3.0)
 	await _shot("05_flying")
 	print("[test] plane speed=", plane.speed, " alt=", plane.global_position.y, " wrecked=", plane.wrecked)
@@ -132,7 +144,7 @@ func _ready() -> void:
 	Input.action_release("shoot")
 	# Bail out mid-air
 	p.exit_vehicle()
-	Input.action_release("forward")
+	Input.action_release("throttle_up")
 	await _wait(2.0)
 	print("[test] parachute=", p.parachute, " player y=", p.global_position.y)
 	await _wait(6.0)

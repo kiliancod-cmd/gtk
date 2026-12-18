@@ -34,7 +34,8 @@ func _setup_input() -> void:
 		"jump": [KEY_SPACE], "handbrake": [KEY_SPACE], "sprint": [KEY_SHIFT],
 		"interact": [KEY_E], "vehicle": [KEY_F],
 		"w1": [KEY_1], "w2": [KEY_2], "w3": [KEY_3],
-		"pitch_up": [KEY_DOWN], "pitch_down": [KEY_UP],
+		"pitch_up": [KEY_UP], "pitch_down": [KEY_DOWN],
+		"throttle_up": [KEY_SHIFT], "throttle_down": [KEY_CTRL],
 		"yaw_left": [KEY_Q], "yaw_right": [KEY_E], "help": [KEY_H],
 	}
 	for a in keys:

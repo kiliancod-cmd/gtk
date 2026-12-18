@@ -40,8 +40,8 @@ func _ready() -> void:
 	body_entered.connect(_on_enter)
 	body_exited.connect(_on_exit)
 	_interior()
-	alarm = Sfx.loop(self, "alarm", -4.0, 7.0)
-	alarm.stream_paused = true
+	# Silent until a hold-up trips it (and not every hold-up does)
+	alarm = Sfx.loop(self, "alarm", -4.0, 7.0, false)
 
 
 func _interior() -> void:
@@ -136,7 +136,7 @@ func _process(delta: float) -> void:
 	if alarm_t > 0.0:
 		alarm_t -= delta
 		if alarm_t <= 0.0:
-			alarm.stream_paused = true
+			alarm.stop()
 	if state == "idle":
 		if can_rob() and _aimed_at_clerk():
 			aim_t += delta
@@ -178,9 +178,14 @@ func _start() -> void:
 	throw_t = 0.7
 	total = randi_range(payout.x, payout.y)
 	clerk.hold_up()
-	alarm.stream_paused = false
-	alarm_t = 9999.0
-	Game.crime(2.0, "Holding up %s!" % store_name)
+	# About half the time the clerk manages to hit the alarm button
+	if randf() < 0.5:
+		alarm.play()
+		alarm_t = 9999.0
+		Game.crime(2.0, "Holding up %s! The alarm went off!" % store_name)
+	else:
+		alarm_t = 0.0
+		Game.crime(1.4, "Holding up %s!" % store_name)
 	Game.alert(global_position, 25.0)
 
 
@@ -203,7 +208,8 @@ func _throw() -> void:
 func _finish(msg: String) -> void:
 	state = "idle"
 	cooldown = 180.0 if throws_left < BUNDLES else 30.0
-	alarm_t = 20.0
+	if alarm.playing:
+		alarm_t = randf_range(8.0, 20.0)
 	Game.hud.set_progress(-1.0, "")
 	Game.say(msg)
 

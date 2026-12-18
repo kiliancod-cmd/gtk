@@ -1,6 +1,7 @@
 extends CharacterBody3D
-## Arcade propeller plane. W/S throttle, mouse or arrow keys to pitch,
-## A/D (or mouse sideways) to roll, Q/E rudder, left click fires rockets.
+## Arcade propeller plane. Shift / Ctrl raise and lower the throttle, W/S (or the
+## arrow keys) climb and dive, A/D bank left and right, Q/E rudder, the mouse
+## also steers, left click fires rockets.
 ## Hitting anything hard, or landing nose-first, is a crash.
 
 var driver := "none"
@@ -76,11 +77,12 @@ func _physics_process(delta: float) -> void:
 	var roll_in := 0.0
 	var yaw_in := 0.0
 	if driver == "player":
-		if Input.is_action_pressed("forward"):
+		if Input.is_action_pressed("throttle_up"):
 			throttle = minf(1.0, throttle + 0.6 * delta)
-		if Input.is_action_pressed("back"):
+		if Input.is_action_pressed("throttle_down"):
 			throttle = maxf(0.0, throttle - 0.6 * delta)
-		pitch_in = clampf(Input.get_axis("pitch_down", "pitch_up") + m_pitch, -1.0, 1.0)
+		# W climbs, S dives
+		pitch_in = clampf(Input.get_axis("back", "forward") + Input.get_axis("pitch_down", "pitch_up") + m_pitch, -1.0, 1.0)
 		roll_in = clampf(Input.get_axis("left", "right") + m_roll, -1.0, 1.0)
 		yaw_in = Input.get_axis("yaw_right", "yaw_left")
 		if Input.is_action_pressed("shoot") and cooldown <= 0.0:
@@ -106,7 +108,10 @@ func _physics_process(delta: float) -> void:
 		var ctl := 0.25 + 0.75 * lift
 		rotate_object_local(Vector3.RIGHT, pitch_in * 1.3 * delta * ctl)
 		rotate_object_local(Vector3.FORWARD, roll_in * 2.4 * delta * ctl)
-		rotate_object_local(Vector3.UP, yaw_in * 0.5 * delta * ctl)
+		rotate_object_local(Vector3.UP, (yaw_in - roll_in * 0.35) * 0.5 * delta * ctl)
+		# Let go of A/D and the wings level out by themselves
+		if absf(roll_in) < 0.1:
+			rotate_object_local(Vector3.FORWARD, global_transform.basis.x.y * 1.6 * delta * ctl)
 		# Banking turns the plane
 		var bank := global_transform.basis.x.y
 		rotate(Vector3.UP, bank * 1.1 * delta * lift)

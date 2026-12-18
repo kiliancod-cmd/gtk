@@ -24,13 +24,13 @@ A voxel open-world sandbox made with [Godot 4.8](https://godotengine.org). Steal
 | Show / hide controls | H |
 | Free the mouse | Esc (click to grab it again) |
 
-**Flying:** W/S sets throttle. Mouse or arrow keys pitch, A/D or mouse sideways rolls, Q/E rudder, left click fires rockets. Build up speed on the runway, then pull back to take off. Press F in the air to bail out with a parachute.
+**Flying:** Shift gives more power, Ctrl less. W pulls the nose up, S pushes it down, A/D bank left and right (let go and the wings level out), Q/E rudder; the mouse steers too. Left click fires rockets. Give it full power on the runway, then hold W to take off. Press F in the air to bail out with a parachute.
 
 ## What's in it
 
-- **Destructible city:** every building is made of 1 m voxels. Bullets chip them, rockets blast holes, and fast cars smash through walls. Cut through a building's base and everything above breaks off and falls.
+- **Destructible city:** every building is made of half-metre voxels. Bullets chip small bites out of them, rockets blast holes, and fast cars smash through walls. Cut through a building's base and everything above breaks off and falls.
 - **Traffic and pedestrians:** cars follow the road grid and stop for obstacles. People walk the sidewalks and run from gunfire.
-- **Crime:** carjack drivers (F next to a car), mug people (E with a gun out), and hold up shops: walk inside, point your gun at the clerk behind the counter and keep it there. They put their hands up and throw bundles of cash at you while the alarm rings. Look away for too long and they duck behind the counter. Shops pay more than people; the jewelry store and the bank pay the most.
+- **Crime:** carjack drivers (F next to a car), mug people (E with a gun out), and hold up shops: walk inside, point your gun at the clerk behind the counter and keep it there. They put their hands up and throw bundles of cash at you. Look away for too long and they duck behind the counter. About half the time the clerk hits the alarm, which brings more heat. Shops pay more than people; the jewelry store and the bank pay the most.
 - **Cars:** regular cars, police cars, and fast sports cars (one is parked next to you at the start, a few more around town, and some drive in traffic).
 - **Sound:** all sound effects are generated in code when the game starts (footsteps, gunshots, explosions, engines that rev with speed, tire screeches, crashes, police sirens, plane propellers, shop alarms, cash pickups). No audio files needed.
 - **Wanted level (0–5 stars):** police cars chase you, officers get out and shoot. Stay out of their sight to cool off.
@@ -55,6 +55,7 @@ scripts/hud.gd        HUD, minimap, messages
 scripts/sfx.gd        sound effects synthesized in code, and playback
 scripts/store.gd      walk-in shops and clerk hold-ups
 tests/smoke.tscn      automated test that plays through the main features
+tests/perf.tscn       timing check: load time and the cost of explosions and collapses
 ```
 
 Run the automated test from a terminal:
