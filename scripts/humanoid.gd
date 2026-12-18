@@ -9,7 +9,10 @@ var leg_l: Node3D
 var leg_r: Node3D
 var gun: Node3D
 var t := 0.0
+signal step
+
 var hands_up := false
+var _last_sin := 0.0
 var aiming := false
 
 
@@ -52,7 +55,11 @@ func set_gun(on: bool) -> void:
 func animate(speed: float, delta: float) -> void:
 	t += delta * (2.0 + speed * 1.6)
 	var amt := clampf(speed / 5.0, 0.0, 1.0) * 0.8
-	var s := sin(t) * amt
+	var raw := sin(t)
+	var s := raw * amt
+	if amt > 0.12 and signf(raw) != signf(_last_sin):
+		step.emit()
+	_last_sin = raw
 	leg_l.rotation.x = s
 	leg_r.rotation.x = -s
 	if hands_up:

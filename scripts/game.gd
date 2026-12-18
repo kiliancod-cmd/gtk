@@ -167,6 +167,7 @@ func bullet_hit(hit: Dictionary, dmg: float, src: Node) -> void:
 	elif col.has_method("chip"):
 		col.chip(hit.position, hit.normal)
 	puff(hit.position, Color(1, 0.9, 0.5), 0.25, 0.12, true)
+	Sfx.play("impact", hit.position, -8.0, 1.0, 4.0)
 
 
 func tracer(from: Vector3, to: Vector3, c := Color(1, 0.9, 0.4)) -> void:
@@ -232,6 +233,7 @@ func explode(pos: Vector3, radius: float, dmg: float, src: Node) -> void:
 		puff(pos + Vector3(randf_range(-1, 1), randf_range(0, 2), randf_range(-1, 1)) * radius * 0.5,
 			Color(0.25, 0.25, 0.25), radius * 0.6, 1.6)
 	alert(pos, 60.0)
+	Sfx.play("explosion", pos, 6.0, clampf(1.25 - radius * 0.06, 0.8, 1.2), 40.0)
 	if cam_rig and player:
 		var d := cam_rig.global_position.distance_to(pos)
 		cam_rig.shake(clampf(1.2 - d / 60.0, 0.0, 1.0))

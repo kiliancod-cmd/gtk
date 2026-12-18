@@ -62,7 +62,7 @@ func _ready() -> void:
 	# Drive a car
 	var car = null
 	for v in get_tree().get_nodes_in_group("vehicle"):
-		if not v.has_method("is_plane") and not v.wrecked:
+		if not v.has_method("is_plane") and not v.wrecked and v.sports:
 			car = v
 			break
 	p.global_position = car.global_position + Vector3(2.5, 0.2, 0)
@@ -73,20 +73,30 @@ func _ready() -> void:
 	Input.action_press("left")
 	await _wait(3.0)
 	await _shot("04_driving")
-	print("[test] car speed=", car.speed, " pos=", car.global_position)
+	print("[test] ", car.kind_name(), " speed=", car.speed, " pos=", car.global_position, " engine playing=", car.engine.playing, " paused=", car.engine.stream_paused)
 	Input.action_release("left")
 	Input.action_release("forward")
 	p.exit_vehicle()
 	await _wait(0.5)
 
-	# Rob a store
+	# Hold up a shop clerk at gunpoint
+	Game.clear_heat()
 	var store = get_tree().get_nodes_in_group("store")[0]
-	p.global_position = store.global_position + Vector3(0, 0.3, 0)
-	await _wait(0.5)
+	p.global_position = store.global_position + Vector3(0, 0.2, -store.d / 2 + 1.0)
+	Game.cam_rig.yaw = PI
+	Game.cam_rig.pitch = -0.1
+	await _wait(1.0)
+	print("[test] in store=", store.player_in, " clerk ok=", store._clerk_ok(), " hint=", p.hint())
+	await _shot("06_shop")
 	var before: int = Game.money
-	p._interact()
-	await _wait(7.0)
-	print("[test] store robbery money: ", before, " -> ", Game.money)
+	Input.action_press("aim")
+	await _wait(2.2)
+	await _shot("07_holdup")
+	print("[test] store state=", store.state, " heat=", Game.heat)
+	await _wait(5.0)
+	Input.action_release("aim")
+	await _wait(0.5)
+	print("[test] holdup money: ", before, " -> ", Game.money, " state=", store.state, " clerk=", store.clerk.state)
 
 	# Rob a person
 	var npc = null

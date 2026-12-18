@@ -25,6 +25,7 @@ var threat := Vector3.ZERO
 var shoot_cd := 1.0
 var cash := 0
 var stuck_t := 0.0
+var role := "ped"     # ped | clerk
 
 
 func _ready() -> void:
@@ -49,12 +50,22 @@ func _ready() -> void:
 		health = 80.0
 		speed = 1.5
 	else:
-		model.build(SHIRTS.pick_random(), PANTS.pick_random(), SKINS.pick_random(), HAIRS.pick_random())
+		var shirt: Color = Color(0.15, 0.55, 0.35) if role == "clerk" else SHIRTS.pick_random()
+		model.build(shirt, PANTS.pick_random(), SKINS.pick_random(), HAIRS.pick_random())
 		speed = randf_range(1.3, 1.9)
 		cash = randi_range(15, 140)
 	model.set_gun(is_cop)
+	model.step.connect(_on_step)
+	if role == "clerk":
+		state = "clerk"
+		return
 	cur = Game.city.nearest_corner(global_position)
 	_pick_next()
+
+
+func _on_step() -> void:
+	if Game.player and global_position.distance_to(Game.player.global_position) < 18.0:
+		Sfx.play("step", global_position, -13.0 if state == "walk" else -8.0, 1.05, 2.5)
 
 
 func _pick_next() -> void:
@@ -85,6 +96,9 @@ func _physics_process(delta: float) -> void:
 		if global_position.distance_to(Game.player_body().global_position) < 90.0:
 			state = "chase"
 	match state:
+		"clerk", "cower", "held":
+			_move(Vector3.ZERO, 0.0, delta)
+			return
 		"walk":
 			var to := target - global_position
 			to.y = 0
@@ -173,9 +187,29 @@ func _chase(delta: float) -> void:
 				miss = Vector3.ZERO
 				tgt.take_damage(7.0, self, aim_at)
 			Game.tracer(muzzle, aim_at + miss, Color(1, 0.7, 0.4))
+			Sfx.play("cop_shot", muzzle, -2.0, 1.08, 14.0)
+
+
+func hold_up() -> void:
+	state = "held"
+	model.hands_up = true
+
+
+func cower() -> void:
+	state = "cower"
+	model.hands_up = true
+
+
+func face(p: Vector3) -> void:
+	var to := p - global_position
+	model.rotation.y = lerp_angle(model.rotation.y, atan2(-to.x, -to.z), 0.2)
 
 
 func panic(from: Vector3) -> void:
+	if role == "clerk":
+		if not dead and state == "clerk":
+			cower()
+		return
 	if dead or is_cop or state == "handsup":
 		return
 	state = "flee"
@@ -184,7 +218,7 @@ func panic(from: Vector3) -> void:
 
 
 func rob(_robber: Node) -> void:
-	if dead or is_cop or state == "handsup":
+	if dead or is_cop or state == "handsup" or role == "clerk":
 		return
 	state = "handsup"
 	state_t = 1.8
@@ -194,8 +228,13 @@ func rob(_robber: Node) -> void:
 
 
 func calm_down() -> void:
-	if not dead:
-		_resume_walk()
+	if dead:
+		return
+	if role == "clerk":
+		state = "clerk"
+		model.hands_up = false
+		return
+	_resume_walk()
 
 
 func take_damage(amount: float, src: Node, _pos = null) -> void:

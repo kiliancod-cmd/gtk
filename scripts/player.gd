@@ -14,6 +14,7 @@ var wi := 0
 var cooldown := 0.0
 var regen_wait := 0.0
 var fall_speed := 0.0
+var aiming := false
 var weapons := [
 	{"name": "Pistol", "dmg": 34.0, "rate": 0.3, "auto": false, "ammo": 150, "spread": 0.008, "kind": "hit"},
 	{"name": "Rifle", "dmg": 22.0, "rate": 0.09, "auto": true, "ammo": 600, "spread": 0.02, "kind": "hit"},
@@ -38,12 +39,19 @@ func _ready() -> void:
 	add_child(model)
 	model.build(Color(0.92, 0.32, 0.22), Color(0.2, 0.24, 0.38), Color(0.93, 0.74, 0.58), Color(0.22, 0.13, 0.08))
 	model.set_gun(true)
+	model.step.connect(_on_step)
 	chute = Node3D.new()
 	add_child(chute)
 	Game.box(Vector3(3.2, 0.3, 2.2), Vector3(0, 4.2, 0), Color(0.95, 0.4, 0.15), chute)
 	Game.box(Vector3(0.04, 2.3, 0.04), Vector3(-1.4, 3.0, 0), Color(0.9, 0.9, 0.9), chute)
 	Game.box(Vector3(0.04, 2.3, 0.04), Vector3(1.4, 3.0, 0), Color(0.9, 0.9, 0.9), chute)
 	chute.visible = false
+
+
+func _on_step() -> void:
+	if is_on_floor() and vehicle == null:
+		var run := Vector2(velocity.x, velocity.z).length() > 7.0
+		Sfx.play("step", global_position, -4.0 if run else -8.0, 1.1 if run else 1.0, 3.0)
 
 
 func weapon() -> Dictionary:
@@ -90,7 +98,7 @@ func _physics_process(delta: float) -> void:
 		parachute = false
 	chute.visible = parachute
 
-	var aiming := Input.is_action_pressed("aim") or Input.is_action_pressed("shoot")
+	aiming = Input.is_action_pressed("aim") or Input.is_action_pressed("shoot")
 	if aiming:
 		model.rotation.y = lerp_angle(model.rotation.y, yaw, 0.5)
 	elif dir.length() > 0.1:
@@ -124,6 +132,7 @@ func _input(e: InputEvent) -> void:
 func _shoot(w: Dictionary) -> void:
 	if w.ammo <= 0:
 		Game.say("Out of ammo")
+		Sfx.play("click", global_position + Vector3.UP, -4.0, 1.0, 3.0)
 		cooldown = 0.5
 		return
 	w.ammo -= 1
@@ -146,6 +155,8 @@ func _shoot(w: Dictionary) -> void:
 		if h:
 			Game.bullet_hit(h, w.dmg, self)
 	Game.puff(muzzle, Color(1, 0.8, 0.3), 0.18, 0.06, true)
+	var snd := "rocket" if w.kind == "rocket" else ("rifle" if w.name == "Rifle" else "pistol")
+	Sfx.play(snd, muzzle, 0.0, 1.0, 16.0)
 	Game.alert(global_position, 35.0)
 	if Game.heat < 1.0:
 		Game.crime(0.1)
@@ -162,7 +173,7 @@ func hint() -> String:
 	var t := ""
 	var s := _store_here()
 	if s:
-		t = "E  rob %s" % s.store_name
+		t = s.hint()
 	elif _npc_in_front():
 		t = "E  rob this person"
 	var v := _nearest_vehicle()
@@ -173,7 +184,7 @@ func hint() -> String:
 
 func _store_here() -> Node:
 	for s in get_tree().get_nodes_in_group("store"):
-		if s.player_in and s.can_rob():
+		if s.player_in:
 			return s
 	return null
 
@@ -183,7 +194,7 @@ func _npc_in_front() -> Node:
 	var bd := 2.6
 	var fwd := -model.global_transform.basis.z
 	for n in get_tree().get_nodes_in_group("npc"):
-		if n.dead or n.is_cop or n.state == "handsup":
+		if n.dead or n.is_cop or n.role == "clerk" or n.state == "handsup":
 			continue
 		var to: Vector3 = n.global_position - global_position
 		var d := to.length()
@@ -208,11 +219,6 @@ func _nearest_vehicle() -> Node3D:
 
 
 func _interact() -> void:
-	var s := _store_here()
-	if s:
-		s.start_robbery()
-		model.aiming = true
-		return
 	var n := _npc_in_front()
 	if n:
 		n.rob(self)
@@ -222,6 +228,7 @@ func _try_enter() -> void:
 	var v := _nearest_vehicle()
 	if v and v.enter(self):
 		vehicle = v
+		Sfx.play("door", v.global_position, -2.0, 1.0, 4.0)
 		_show(false)
 		var plane := v.has_method("is_plane")
 		Game.cam_rig.follow(v, 16.0 if plane else 7.5, 3.0 if plane else 1.8)
@@ -236,6 +243,7 @@ func exit_vehicle() -> void:
 	var airborne: bool = v.has_method("is_plane") and not v.is_on_floor()
 	v.leave()
 	vehicle = null
+	Sfx.play("door", v.global_position, -2.0, 0.9, 4.0)
 	global_position = out
 	velocity = Vector3.ZERO
 	fall_speed = 0.0

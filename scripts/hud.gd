@@ -7,7 +7,8 @@ WASD  move / drive        Shift  sprint
 Mouse  look / aim          Space  jump / handbrake
 Left click  shoot          Right click  aim
 1 2 3 / wheel  pistol, rifle, rockets
-E  rob a person or shop (stand in front of it)
+E  rob a person (stand in front of them)
+Shops: walk in, aim at the clerk, keep aiming
 F  get in / out of cars and planes
 Plane:  W/S throttle, mouse or arrows pitch,
         A/D roll, Q/E rudder, click fires rockets
@@ -189,7 +190,7 @@ func _process(delta: float) -> void:
 		var v: Node3D = p.vehicle
 		weapon_l.text = "Plane   throttle %d%%   %d km/h   altitude %d m" % [int(v.throttle * 100.0), int(v.speed * 3.6), int(v.global_position.y)]
 	elif p.vehicle:
-		weapon_l.text = "Car   %d km/h" % int(absf(p.vehicle.speed) * 3.6)
+		weapon_l.text = "%s   %d km/h" % [p.vehicle.kind_name(), int(absf(p.vehicle.speed) * 3.6)]
 	else:
 		var w: Dictionary = p.weapon()
 		weapon_l.text = "%s   %d" % [w.name, w.ammo]

@@ -44,8 +44,12 @@ func _ready() -> void:
 	Game.hud = hud
 
 	# A car waiting right next to you
-	var start_car := _spawn_car(player.global_position + Vector3(-4.5, 0.3, 4), "none", false)
+	var start_car := _spawn_car(player.global_position + Vector3(-4.5, 0.3, 4), "none", false, true)
 	start_car.rotation.y = PI / 2
+	# A few more sports cars parked along the curbs around town
+	for spot in [Vector2i(2, 3), Vector2i(6, 1), Vector2i(5, 6)]:
+		var p: Vector3 = city.intersection(spot) + Vector3(-4.5, 0.3, 12.0)
+		_spawn_car(p, "none", false, true)
 	for i in PEDS:
 		_spawn_ped(_random_corner_far(0.0, 140.0))
 	for i in TRAFFIC:
@@ -126,11 +130,12 @@ func _spawn_ped(pos: Vector3) -> void:
 	add_child(n)
 
 
-func _spawn_car(pos: Vector3, drv: String, police: bool) -> Node3D:
+func _spawn_car(pos: Vector3, drv: String, police: bool, sports := false) -> Node3D:
 	var c := Car.new()
 	c.police = police
+	c.sports = sports and not police
 	c.driver = drv
-	c.paint = Car.COLORS.pick_random()
+	c.paint = Car.SPORTS_COLORS.pick_random() if c.sports else Car.COLORS.pick_random()
 	c.position = pos
 	add_child(c)
 	return c
@@ -151,7 +156,7 @@ func _spawn_traffic(min_d: float, max_d: float, police := false) -> void:
 				break
 		if busy:
 			continue
-		var c := _spawn_car(p + Vector3.UP * 0.3, "police" if police and Game.stars() > 0 else "ai", police)
+		var c := _spawn_car(p + Vector3.UP * 0.3, "police" if police and Game.stars() > 0 else "ai", police, randf() < 0.15)
 		var to: Vector3 = c.target - c.global_position
 		c.rotation.y = atan2(-to.x, -to.z)
 		return
@@ -179,6 +184,8 @@ func _maintain() -> void:
 	var pp := player.global_position
 	var peds := 0
 	for n in get_tree().get_nodes_in_group("npc"):
+		if n.role == "clerk":
+			continue
 		var d: float = n.global_position.distance_to(pp)
 		if d > 150.0 and not (n.is_cop and n.state == "chase"):
 			n.queue_free()

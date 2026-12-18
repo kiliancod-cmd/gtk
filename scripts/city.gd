@@ -172,7 +172,11 @@ func _shop(b: Node3D, sxz: Vector2i) -> void:
 	_shop_i += 1
 	var mid := sxz.x / 2
 	b.storefront(mid - 3, mid + 3)
-	var front := b.position + Vector3(mid, 0, -1.6)
+	# Walk-in room behind the shop window, with a 3-wide door
+	var rx0 := maxi(1, mid - 4)
+	var rx1 := mini(sxz.x - 2, mid + 4)
+	var rz1 := mini(sxz.y - 2, 8)
+	b.carve_room(rx0, rx1, 1, rz1, 4, mid - 1, mid + 1, 3)
 	var lbl := Label3D.new()
 	lbl.text = info[0]
 	lbl.font_size = 96
@@ -187,7 +191,9 @@ func _shop(b: Node3D, sxz: Vector2i) -> void:
 	var s := Store.new()
 	s.store_name = info[0]
 	s.payout = info[1]
-	s.position = front
+	s.w = rx1 - rx0 + 1
+	s.d = rz1
+	s.position = b.position + Vector3((rx0 + rx1 + 1) * 0.5, 0, (1 + rz1 + 1) * 0.5)
 	add_child(s)
 
 

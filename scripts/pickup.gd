@@ -1,9 +1,14 @@
 extends Area3D
-## Dropped cash. Walk over it to collect.
+## Cash. Walk over it to collect. A shop clerk can throw it to you in an arc.
 
 var amount := 50
 var life := 40.0
 var gfx: Node3D
+# Flight when thrown
+var _from := Vector3.ZERO
+var _to := Vector3.ZERO
+var _fly := -1.0
+var _fly_time := 0.7
 
 
 func _ready() -> void:
@@ -21,13 +26,35 @@ func _ready() -> void:
 	body_entered.connect(_on_body)
 
 
+## Throw this bundle from one point to land at another.
+func launch(from: Vector3, to: Vector3, secs := 0.7) -> void:
+	_from = from
+	_to = to
+	_fly_time = secs
+	_fly = 0.0
+	global_position = from
+
+
 func _on_body(b: Node) -> void:
 	if b == Game.player and not Game.player.dead:
 		Game.add_money(amount, "picked up")
+		Sfx.play_ui("cash", -6.0)
 		queue_free()
 
 
 func _process(delta: float) -> void:
+	if _fly >= 0.0:
+		_fly += delta / _fly_time
+		var k := minf(_fly, 1.0)
+		global_position = _from.lerp(_to, k) + Vector3.UP * sin(PI * k) * 1.6
+		gfx.rotate_x(delta * 14.0)
+		if _fly >= 1.0:
+			_fly = -1.0
+			gfx.rotation = Vector3.ZERO
+			# Landed: pick it up if the player is standing right there
+			if Game.player and global_position.distance_to(Game.player.global_position) < 1.3:
+				_on_body(Game.player)
+		return
 	gfx.rotate_y(delta * 2.5)
 	gfx.position.y = sin(Time.get_ticks_msec() / 300.0) * 0.1
 	life -= delta

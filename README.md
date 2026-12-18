@@ -18,7 +18,8 @@ A voxel open-world sandbox made with [Godot 4.8](https://godotengine.org). Steal
 | Weapons (pistol, rifle, rocket launcher) | 1 2 3 or mouse wheel |
 | Sprint / jump | Shift / Space |
 | Handbrake | Space (in a car) |
-| Rob a person or shop | E (stand in front of it) |
+| Rob a person | E (stand in front of them, gun out) |
+| Hold up a shop | Walk in, aim at the clerk (right click), keep aiming |
 | Get in / out of a car or plane | F |
 | Show / hide controls | H |
 | Free the mouse | Esc (click to grab it again) |
@@ -29,7 +30,9 @@ A voxel open-world sandbox made with [Godot 4.8](https://godotengine.org). Steal
 
 - **Destructible city:** every building is made of 1 m voxels. Bullets chip them, rockets blast holes, and fast cars smash through walls. Cut through a building's base and everything above breaks off and falls.
 - **Traffic and pedestrians:** cars follow the road grid and stop for obstacles. People walk the sidewalks and run from gunfire.
-- **Crime:** carjack drivers (F next to a car), mug people (E with a gun out), rob shops (E, then stay in the doorway until the register is empty). Shops pay more than people; the jewelry store and the bank pay the most.
+- **Crime:** carjack drivers (F next to a car), mug people (E with a gun out), and hold up shops: walk inside, point your gun at the clerk behind the counter and keep it there. They put their hands up and throw bundles of cash at you while the alarm rings. Look away for too long and they duck behind the counter. Shops pay more than people; the jewelry store and the bank pay the most.
+- **Cars:** regular cars, police cars, and fast sports cars (one is parked next to you at the start, a few more around town, and some drive in traffic).
+- **Sound:** all sound effects are generated in code when the game starts (footsteps, gunshots, explosions, engines that rev with speed, tire screeches, crashes, police sirens, plane propellers, shop alarms, cash pickups). No audio files needed.
 - **Wanted level (0–5 stars):** police cars chase you, officers get out and shoot. Stay out of their sight to cool off.
 - **Airfield** east of the city with planes that can take off, crash, and fire rockets.
 - If you die you wake up at the clinic and pay 10% of your cash as a medical bill.
@@ -49,6 +52,8 @@ scripts/car.gd        cars: player, traffic AI and police AI
 scripts/plane.gd      airplanes
 scripts/camera_rig.gd third-person / chase camera
 scripts/hud.gd        HUD, minimap, messages
+scripts/sfx.gd        sound effects synthesized in code, and playback
+scripts/store.gd      walk-in shops and clerk hold-ups
 tests/smoke.tscn      automated test that plays through the main features
 ```
 

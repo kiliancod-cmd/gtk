@@ -16,6 +16,7 @@ var m_roll := 0.0
 var air_time := 0.0
 var last_vy := 0.0
 var side := 1.0
+var engine: AudioStreamPlayer3D
 
 
 func _ready() -> void:
@@ -49,6 +50,8 @@ func _ready() -> void:
 	prop.position = Vector3(0, 1.5, -3.85)
 	add_child(prop)
 	Game.box(Vector3(2.6, 0.22, 0.08), Vector3.ZERO, Color(0.15, 0.15, 0.15), prop)
+	engine = Sfx.loop(self, "prop", -4.0, 10.0)
+	engine.stream_paused = true
 
 
 func is_plane() -> bool:
@@ -122,6 +125,9 @@ func _physics_process(delta: float) -> void:
 	air_time = 0.0 if grounded else air_time + delta
 	move_and_slide()
 	prop.rotate_z((throttle * 45.0 + 2.0) * delta)
+	engine.stream_paused = driver == "none" and throttle < 0.02 and speed < 1.0
+	engine.pitch_scale = 0.55 + throttle * 0.9 + speed / 72.0 * 0.3
+	engine.volume_db = -6.0 + throttle * 6.0
 	_check_crash(was_air, fwd)
 	if global_position.y < -20.0:
 		_crash(null)
@@ -145,6 +151,7 @@ func _fire() -> void:
 	var fwd := -global_transform.basis.z
 	var pos := global_transform * Vector3(side * 2.4, 1.0, -2.0)
 	Game.spawn_rocket(pos, fwd, Game.player, 90.0 + speed)
+	Sfx.play("rocket", pos, -3.0, 1.1, 12.0)
 
 
 func enter(_p: Node) -> bool:
@@ -177,6 +184,7 @@ func _crash(src: Node) -> void:
 	if wrecked:
 		return
 	wrecked = true
+	engine.stream_paused = true
 	velocity = -global_transform.basis.z * speed * 0.2
 	for p in parts:
 		p.material_override = Game.mat(Color(0.12, 0.1, 0.09))

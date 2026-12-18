@@ -13,6 +13,7 @@ const ROOF := 3
 const CORE := 4
 const SHOP := 5
 const TRIM := 6
+const INSIDE := 7
 
 # Per face: normal, corner offset, edge u, edge v (u x v = -normal, Godot's clockwise front faces)
 const FACES := [
@@ -42,7 +43,7 @@ func setup(size: Vector3i, wall: Color, glass: Color, roof: Color) -> void:
 	sx = size.x
 	sy = size.y
 	sz = size.z
-	palette = [Color(), wall, glass, roof, wall.darkened(0.45), Color(1.0, 0.85, 0.45), wall.lightened(0.2)]
+	palette = [Color(), wall, glass, roof, wall.darkened(0.45), Color(1.0, 0.85, 0.45), wall.lightened(0.2), Color(0.88, 0.85, 0.76)]
 	data.resize(sx * sy * sz)
 	for y in sy:
 		for z in sz:
@@ -82,6 +83,25 @@ func storefront(x0: int, x1: int) -> void:
 	for y in range(1, 4):
 		for x in range(maxi(x0, 1), mini(x1, sx - 1)):
 			data[_i(x, y, 0)] = SHOP
+	rebuild()
+
+
+## Hollow out a ground-floor room (inclusive voxel ranges) with a door in the z = 0 wall.
+func carve_room(x0: int, x1: int, z0: int, z1: int, h: int, dx0: int, dx1: int, dh: int) -> void:
+	for y in range(0, h + 1):
+		for z in range(z0 - 1, z1 + 2):
+			for x in range(x0 - 1, x1 + 2):
+				if not solid(x, y, z):
+					continue
+				var inside := x >= x0 and x <= x1 and z >= z0 and z <= z1 and y < h
+				var shell := x == 0 or z == 0 or x == sx - 1 or z == sz - 1 or y == sy - 1
+				if inside:
+					data[_i(x, y, z)] = EMPTY
+				elif not shell:
+					data[_i(x, y, z)] = INSIDE
+	for y in range(0, dh):
+		for x in range(dx0, dx1 + 1):
+			data[_i(x, y, 0)] = EMPTY
 	rebuild()
 
 

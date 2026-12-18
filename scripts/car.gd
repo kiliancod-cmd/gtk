@@ -6,8 +6,11 @@ const NPC = preload("res://scripts/npc.gd")
 
 const COLORS := [Color(0.8, 0.15, 0.15), Color(0.15, 0.35, 0.8), Color(0.95, 0.95, 0.95), Color(0.12, 0.12, 0.14),
 	Color(0.95, 0.75, 0.1), Color(0.2, 0.6, 0.35), Color(0.55, 0.55, 0.6), Color(0.9, 0.45, 0.1)]
+const SPORTS_COLORS := [Color(0.95, 0.1, 0.1), Color(1.0, 0.8, 0.0), Color(1.0, 0.45, 0.0), Color(0.55, 0.95, 0.1),
+	Color(0.0, 0.75, 0.95), Color(0.9, 0.15, 0.6), Color(0.1, 0.1, 0.12), Color(0.97, 0.97, 0.97)]
 
 var police := false
+var sports := false
 var driver := "none"      # none | ai | police | player
 var paint := Color.RED
 var speed := 0.0
@@ -26,6 +29,12 @@ var target := Vector3.ZERO
 var stuck_t := 0.0
 var reverse_t := 0.0
 var deployed := false
+var accel_rate := 15.0
+var grip_mul := 1.0
+# Sound
+var engine: AudioStreamPlayer3D
+var skid: AudioStreamPlayer3D
+var siren: AudioStreamPlayer3D
 
 
 func _ready() -> void:
@@ -35,22 +44,60 @@ func _ready() -> void:
 		add_to_group("police_car")
 		paint = Color(0.95, 0.95, 0.97)
 		max_speed = 36.0
+	elif sports:
+		max_speed = 52.0
+		accel_rate = 26.0
+		grip_mul = 1.25
 	collision_layer = Game.L_VEHICLE
 	collision_mask = Game.L_WORLD | Game.L_VEHICLE
 	floor_snap_length = 0.5
 	var cs := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
-	bs.size = Vector3(2.0, 1.2, 4.2)
+	bs.size = Vector3(2.1, 1.0, 4.6) if sports else Vector3(2.0, 1.2, 4.2)
 	cs.shape = bs
-	cs.position.y = 0.6
+	cs.position.y = 0.5 if sports else 0.6
 	add_child(cs)
-	_build()
+	if sports:
+		_build_sports()
+	else:
+		_build()
+	engine = Sfx.loop(self, "engine_sport" if sports else "engine", -8.0, 3.0)
+	skid = Sfx.loop(self, "skid", -6.0, 3.0)
+	skid.stream_paused = true
+	if police:
+		siren = Sfx.loop(self, "siren", -4.0, 8.0)
+		siren.stream_paused = true
 	if driver == "ai" or driver == "police":
 		_ai_start()
 
 
 func is_car() -> bool:
 	return true
+
+
+func kind_name() -> String:
+	if sports:
+		return "Sports car"
+	return "Police car" if police else "Car"
+
+
+func _build_sports() -> void:
+	parts.append(Game.box(Vector3(2.1, 0.5, 4.6), Vector3(0, 0.5, 0), paint, self))
+	parts.append(Game.box(Vector3(1.9, 0.14, 1.5), Vector3(0, 0.8, -1.4), paint.lightened(0.08), self))
+	Game.box(Vector3(1.6, 0.42, 1.7), Vector3(0, 0.96, 0.35), Color(0.12, 0.16, 0.22), self)
+	parts.append(Game.box(Vector3(1.62, 0.08, 1.1), Vector3(0, 1.2, 0.45), paint, self))
+	var stripe := Color(0.08, 0.08, 0.08) if paint.get_luminance() > 0.6 else Color(0.97, 0.97, 0.97)
+	Game.box(Vector3(0.35, 0.02, 4.62), Vector3(-0.3, 0.76, 0), stripe, self)
+	Game.box(Vector3(0.35, 0.02, 4.62), Vector3(0.3, 0.76, 0), stripe, self)
+	for x in [-0.8, 0.8]:
+		Game.box(Vector3(0.1, 0.35, 0.1), Vector3(x, 0.92, 2.05), Color(0.1, 0.1, 0.1), self)
+	parts.append(Game.box(Vector3(2.0, 0.08, 0.5), Vector3(0, 1.12, 2.1), paint.darkened(0.2), self))
+	for x in [-1.0, 1.0]:
+		for z in [-1.45, 1.45]:
+			Game.box(Vector3(0.36, 0.62, 0.66), Vector3(x * 1.02, 0.31, z), Color(0.06, 0.06, 0.06), self)
+			Game.box(Vector3(0.38, 0.3, 0.3), Vector3(x * 1.03, 0.31, z), Color(0.75, 0.75, 0.78), self)
+		lights.append(Game.box(Vector3(0.5, 0.12, 0.05), Vector3(x * 0.68, 0.62, -2.31), Color(1, 0.95, 0.75), self, true))
+		Game.box(Vector3(0.6, 0.1, 0.05), Vector3(x * 0.62, 0.66, 2.31), Color(0.9, 0.05, 0.05), self, true)
 
 
 func _build() -> void:
@@ -94,6 +141,7 @@ func _physics_process(delta: float) -> void:
 				steer_in = r.y
 				brake = r.z > 0.5
 	_drive(throttle, steer_in, brake, delta)
+	_sound(throttle, brake)
 	if police and not wrecked:
 		siren_t += delta
 		var on := driver == "police" and Game.stars() > 0
@@ -107,8 +155,26 @@ func _physics_process(delta: float) -> void:
 			Game.puff(global_position + transform.basis * Vector3(0, 1.0, -1.8), Color(0.2, 0.2, 0.2, 0.7), 0.6, 1.2)
 
 
+func _sound(throttle: float, brake: bool) -> void:
+	if wrecked:
+		engine.stream_paused = true
+		skid.stream_paused = true
+		if siren:
+			siren.stream_paused = true
+		return
+	var active := driver != "none" or absf(speed) > 0.5
+	engine.stream_paused = not active
+	var r := absf(speed) / max_speed
+	engine.pitch_scale = (0.7 if sports else 0.6) + r * (1.5 if sports else 1.2) + absf(throttle) * 0.12
+	engine.volume_db = (-2.0 if driver == "player" else -10.0) + absf(throttle) * 3.0 + (2.0 if sports else 0.0)
+	var sliding := absf(speed) > 9.0 and (brake or (driver == "player" and absf(steer) > 0.8 and absf(speed) > 20.0))
+	skid.stream_paused = not sliding
+	if siren:
+		siren.stream_paused = not (driver == "police" and Game.stars() > 0)
+
+
 func _drive(throttle: float, steer_in: float, brake: bool, delta: float) -> void:
-	var accel := 15.0
+	var accel := accel_rate
 	if throttle > 0.0:
 		speed += accel * throttle * delta * (2.5 if speed < 0.0 else 1.0)
 	elif throttle < 0.0:
@@ -121,7 +187,7 @@ func _drive(throttle: float, steer_in: float, brake: bool, delta: float) -> void
 	steer = move_toward(steer, steer_in, 3.5 * delta)
 	if is_on_floor() or driver != "player":
 		var grip := clampf(absf(speed) / 5.0, 0.0, 1.0) * lerpf(1.0, 0.5, clampf(absf(speed) / max_speed, 0.0, 1.0))
-		var turn := steer * 1.9 * grip * signf(speed)
+		var turn := steer * 1.9 * grip * grip_mul * signf(speed)
 		if brake and absf(speed) > 8.0:
 			turn *= 1.6
 		rotate_y(turn * delta)
@@ -148,6 +214,7 @@ func _collisions(fwd: Vector3) -> void:
 			continue
 		var col = c.get_collider()
 		if impact > 7.0:
+			Sfx.play("crash", c.get_position(), clampf(impact * 0.4 - 6.0, -8.0, 6.0), 1.0, 8.0)
 			take_damage(impact * 1.3, col, c.get_position())
 			if driver == "player":
 				Game.cam_rig.shake(clampf(impact / 30.0, 0.1, 0.6))
