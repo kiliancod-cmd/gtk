@@ -43,6 +43,17 @@ func _ready() -> void:
 	streams["siren"] = _wav(_siren(), true, 0.6)
 	streams["skid"] = _wav(_skid(), true, 0.5)
 	streams["alarm"] = _wav(_alarm(), true, 0.45)
+	# Buildings giving way
+	streams["creak"] = _wav(_creak(), false, 0.8)
+	streams["collapse"] = _wav(_collapse(), false, 0.95)
+	# Fighter jet
+	streams["jet"] = _wav(_jet(), true, 0.75)
+	streams["afterburner"] = _wav(_afterburner(), true, 0.85)
+	streams["cannon_shot"] = _wav(_cannon_shot(), false, 0.8)
+	# Tank: a big diesel, clanking tracks and the main gun
+	streams["tank_engine"] = _wav(_engine_fire(1000.0, 6, 8, [[52.0, 22.0, 1.0], [125.0, 45.0, 0.8], [430.0, 160.0, 0.35]], 0.55, 1900.0, 0.18, 2.2), true, 0.85)
+	streams["tracks"] = _wav(_tracks(), true, 0.6)
+	streams["tank_gun"] = _wav(_tank_gun(), false, 0.98)
 
 
 # ---------------------------------------------------------------- playback
@@ -140,6 +151,26 @@ func _wav(s: PackedFloat32Array, looped := false, peak := 0.95) -> AudioStreamWA
 	return w
 
 
+## Low-pass a looping buffer so the end runs smoothly back into the start.
+func _loop_lp(raw: PackedFloat32Array, cutoff: float) -> PackedFloat32Array:
+	var out := raw.duplicate()
+	var a := _a(cutoff)
+	var y := 0.0
+	for pass_i in 2:
+		for i in raw.size():
+			y += a * (raw[i] - y)
+			if pass_i == 1:
+				out[i] = y
+	return out
+
+
+func _noise(secs: float) -> PackedFloat32Array:
+	var s := _buf(secs)
+	for i in s.size():
+		s[i] = _rng.randf_range(-1.0, 1.0)
+	return s
+
+
 func _buf(secs: float) -> PackedFloat32Array:
 	var b := PackedFloat32Array()
 	b.resize(int(secs * RATE))
@@ -226,6 +257,130 @@ func _crash(secs: float) -> PackedFloat32Array:
 			metal += sin(TAU * freqs[k] * t + k) * exp(-t * (6.0 + k * 3.0))
 		s[i] = tanh(lp * 2.5 * exp(-t * 7.0) + metal * 0.25 + sin(TAU * 60.0 * t) * exp(-t * 20.0))
 	return s
+
+
+## A building groaning as it starts to lean: a low grinding moan with creaks.
+func _creak() -> PackedFloat32Array:
+	var s := _buf(2.2)
+	var ph := 0.0
+	var lp := 0.0
+	var slip := 0.0
+	for i in s.size():
+		var t := float(i) / RATE
+		var f := 48.0 + 14.0 * sin(t * 2.1) + 6.0 * t
+		ph += TAU * f / RATE
+		var saw := 0.0
+		for k in range(1, 7):
+			saw += sin(ph * k) / k
+		# Stick-slip: short scraping bursts
+		if _rng.randf() < 14.0 / RATE:
+			slip = 1.0
+		slip *= 0.9993
+		lp += _a(900.0) * (_rng.randf_range(-1.0, 1.0) - lp)
+		var metal := sin(TAU * 310.0 * t) * 0.3 + sin(TAU * 517.0 * t) * 0.2
+		var env := minf(t / 0.4, 1.0) * clampf((2.2 - t) / 0.6, 0.0, 1.0)
+		s[i] = tanh((saw * 0.6 * (0.6 + 0.4 * slip) + lp * slip * 1.6 + metal * slip * 0.5) * env * 1.4)
+	return s
+
+
+## A building hitting the ground: a long rumble with rubble tumbling in it.
+func _collapse() -> PackedFloat32Array:
+	var s := _buf(3.6)
+	var brown := 0.0
+	var mid := 0.0
+	var lump := 0.0
+	for i in s.size():
+		var t := float(i) / RATE
+		var n := _rng.randf_range(-1.0, 1.0)
+		brown = (brown + 0.05 * n) / 1.015
+		mid += _a(700.0 + 900.0 * exp(-t * 2.0)) * (n - mid)
+		if _rng.randf() < 30.0 / RATE:
+			lump = _rng.randf_range(0.5, 1.0)
+		lump *= 0.9985
+		var env := (1.0 - exp(-t * 60.0)) * exp(-t * 0.85)
+		s[i] = tanh((brown * 9.0 + mid * (0.5 + lump * 1.5) + sin(TAU * 34.0 * t) * exp(-t * 1.5) * 0.8) * env * 1.5)
+	return s
+
+
+## Jet engine: a roar, a hiss and the whine of the turbine blades.
+func _jet() -> PackedFloat32Array:
+	var w := _noise(1.0)
+	var roar := _loop_lp(w, 650.0)
+	var lo := _loop_lp(w, 2800.0)
+	var s := _buf(1.0)
+	for i in s.size():
+		var t := float(i) / RATE
+		var hiss := w[i] - lo[i]
+		var whine := sin(TAU * 1800.0 * t) * 0.22 + sin(TAU * 2650.0 * t) * 0.1 + sin(TAU * 3700.0 * t + 0.4 * sin(TAU * 7.0 * t)) * 0.07
+		s[i] = tanh(roar[i] * 2.6 + hiss * 0.3 + whine)
+	return s
+
+
+## Afterburner: a deep tearing roar that crackles.
+func _afterburner() -> PackedFloat32Array:
+	var w := _noise(1.0)
+	var deep := _loop_lp(w, 220.0)
+	var raw := _buf(1.0)
+	for i in raw.size():
+		raw[i] = _rng.randf_range(-1.0, 1.0) if _rng.randf() < 0.02 else 0.0
+	var crackle := _loop_lp(raw, 1800.0)
+	var s := _buf(1.0)
+	for i in s.size():
+		var t := float(i) / RATE
+		s[i] = tanh(deep[i] * 5.0 + crackle[i] * 6.0 + sin(TAU * 38.0 * t) * 0.15)
+	return s
+
+
+## One round from the jet's cannon (they come twenty a second).
+func _cannon_shot() -> PackedFloat32Array:
+	var s := _buf(0.11)
+	var lp := 0.0
+	for i in s.size():
+		var t := float(i) / RATE
+		var n := _rng.randf_range(-1.0, 1.0)
+		lp += _a(3000.0 * exp(-t * 25.0) + 300.0) * (n - lp)
+		s[i] = tanh((lp * 2.0 + n * exp(-t * 400.0) * 0.6 + sin(TAU * 140.0 * t) * 0.8) * exp(-t * 32.0) * 1.8)
+	return s
+
+
+## Track links clanking over the wheels, ten a second (pitched with speed).
+func _tracks() -> PackedFloat32Array:
+	var s := _buf(1.0)
+	var freqs := [640.0, 1130.0, 1870.0, 2900.0]
+	var n := s.size()
+	for k in 10:
+		var start := int(k * n / 10.0 + _rng.randf_range(-300, 300))
+		var amp := _rng.randf_range(0.6, 1.0)
+		for j in int(0.09 * RATE):
+			var t := float(j) / RATE
+			var v := 0.0
+			for q in freqs.size():
+				v += sin(TAU * freqs[q] * t + q) * exp(-t * (40.0 + q * 25.0))
+			v = v * 0.35 + sin(TAU * 90.0 * t) * exp(-t * 45.0) * 0.8 + _rng.randf_range(-1, 1) * exp(-t * 200.0) * 0.3
+			var idx := (start + j + n) % n
+			s[idx] += v * amp
+	# Grinding underneath
+	var g := _loop_lp(_noise(1.0), 400.0)
+	for i in n:
+		s[i] = tanh(s[i] + g[i] * 1.2)
+	return s
+
+
+## The tank's main gun: a sharp crack, a heavy boom and a long rolling echo.
+func _tank_gun() -> PackedFloat32Array:
+	var s := _buf(2.6)
+	var lp := 0.0
+	var brown := 0.0
+	var ph := 0.0
+	for i in s.size():
+		var t := float(i) / RATE
+		var n := _rng.randf_range(-1.0, 1.0)
+		lp += _a(5000.0 * exp(-t * 18.0) + 150.0) * (n - lp)
+		brown = (brown + 0.05 * n) / 1.02
+		ph += TAU * (85.0 * exp(-t * 6.0) + 32.0) / RATE
+		var env := (1.0 - exp(-t * 900.0))
+		s[i] = tanh((n * exp(-t * 260.0) * 1.2 + lp * 2.2 * exp(-t * 9.0) + sin(ph) * exp(-t * 3.5) * 1.3 + brown * 6.0 * exp(-t * 1.6)) * env * 1.9)
+	return _echo(_echo(s, 0.33, 0.3), 0.71, 0.18)
 
 
 func _thunk() -> PackedFloat32Array:

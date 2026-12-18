@@ -65,7 +65,7 @@ func _ready() -> void:
 	# (the one furthest from the collapsed tower, so nothing falls on it)
 	var car = null
 	for v in get_tree().get_nodes_in_group("vehicle"):
-		if not v.has_method("is_plane") and not v.wrecked and v.sports and v.driver == "none":
+		if v.has_method("is_car") and not v.wrecked and v.sports and v.driver == "none":
 			if car == null or v.global_position.distance_to(tallest.global_position) > car.global_position.distance_to(tallest.global_position):
 				car = v
 	p.global_position = car.global_position + Vector3(2.5, 0.2, 0)
@@ -115,7 +115,7 @@ func _ready() -> void:
 	Game.clear_heat()
 	var plane = null
 	for v in get_tree().get_nodes_in_group("vehicle"):
-		if v.has_method("is_plane"):
+		if v.has_method("is_plane") and not v.has_method("is_jet"):
 			plane = v
 			break
 	p.global_position = plane.global_position + Vector3(4, 0.3, 0)

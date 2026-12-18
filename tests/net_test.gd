@@ -50,9 +50,32 @@ func _ready() -> void:
 			# Chip a wall with a bullet
 			var b = Game.city.buildings[10]
 			b.chip(b.global_position + Vector3(2.2, 3.1, 0.0), Vector3(0, 0, -1))
+			# Then take a tank, drive it, swing the turret and fire
+			var tk = Net.vehicles["tank0"]
+			p.global_position = tk.global_position + Vector3(3.0, 0.3, 0)
+			await _wait(0.3)
+			p._try_enter()
+			print("[net %s] in tank0: %s" % [me, p.vehicle == tk])
+			Game.cam_rig.yaw = 0.7
+			Input.action_press("forward")
+			await _wait(2.0)
+			Input.action_release("forward")
+			await _wait(2.0)
+			Input.action_press("shoot")
+			await _wait(0.1)
+			Input.action_release("shoot")
 		3:
 			# Rocket hit on another building
 			Game.explode(Game.city.buildings[20].global_position + Vector3(3, 1, -0.2), 3.4, 140.0, p)
+			# Then start up a fighter jet and roll down the runway
+			var jt = Net.vehicles["jet0"]
+			p.global_position = jt.global_position + jt.global_transform.basis.x * 5.0 + Vector3(0, 0.3, 0)
+			await _wait(0.3)
+			p._try_enter()
+			print("[net %s] in jet0: %s" % [me, p.vehicle == jt])
+			Input.action_press("throttle_up")
+			await _wait(5.0)
+			Input.action_release("throttle_up")
 	await _wait(8.0)
 	var sum := 0
 	for b in Game.city.buildings:
@@ -60,6 +83,9 @@ func _ready() -> void:
 			sum += c
 	var car = Net.vehicles["start1"]
 	print("[net %s] voxel checksum=%d  start1 at %s puppet=%s owner=%d  my health=%.0f" % [me, sum, car.global_position.snapped(Vector3.ONE * 0.1), car.net_puppet, car.net_owner, p.health])
+	var tk2 = Net.vehicles["tank0"]
+	var jt2 = Net.vehicles["jet0"]
+	print("[net %s]   tank0 at %s turret %.2f puppet=%s   jet0 at %s speed %.0f afterburner=%s" % [me, tk2.global_position.snapped(Vector3.ONE), tk2.turret_yaw, tk2.net_puppet, jt2.global_position.snapped(Vector3.ONE), jt2.speed, jt2.afterburner])
 	for id in Net.puppets:
 		var pup = Net.puppets[id]
 		print("[net %s]   sees %s at %s" % [me, pup.player_name, pup.global_position.snapped(Vector3.ONE * 0.1)])

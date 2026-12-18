@@ -9,10 +9,13 @@ Left click  shoot          Right click  aim
 1 2 3 / wheel  pistol, rifle, rockets
 E  rob a person (stand in front of them)
 Shops: walk in, aim at the clerk, keep aiming
-F  get in / out of cars and planes
+F  get in / out of cars, planes, jets and tanks
 Plane:  Shift more power, Ctrl less power
         W up, S down, A/D turn, Q/E rudder
         Click fires rockets. Fast on the runway? Hold W
+Jet:  like the plane; full power = afterburner
+        Left click cannon, right click missiles
+Tank:  WASD drive, mouse aims the gun, click fires
 Esc  free the mouse"""
 
 var money_l: Label
@@ -206,11 +209,16 @@ func _process(delta: float) -> void:
 	stars_l.text = "★".repeat(s) + "☆".repeat(5 - s)
 	stars_l.modulate = Color(1, 1, 1, 0.35 if flash else 1.0)
 	health_bar.value = p.health
-	cross.visible = p.vehicle == null and not p.dead
+	cross.visible = (p.vehicle == null or p.vehicle.has_method("is_tank")) and not p.dead
 	if p.vehicle and p.vehicle.has_method("is_plane"):
 		var v: Node3D = p.vehicle
-		var stall := "   STALL" if not v.is_on_floor() and v.speed < v.STALL + 3.0 else ""
-		weapon_l.text = "Plane   throttle %d%%   %d km/h   altitude %d m%s" % [int(v.throttle * 100.0), int(v.speed * 3.6), int(v.global_position.y), stall]
+		var stall := "   STALL" if not v.is_on_floor() and v.speed < v.stall_v + 3.0 else ""
+		var ab := "   AFTERBURNER" if v.get("afterburner") else ""
+		weapon_l.text = "%s   throttle %d%%   %d km/h   altitude %d m%s%s" % [v.kind_name(), int(v.throttle * 100.0), int(v.speed * 3.6), int(v.global_position.y), ab, stall]
+	elif p.vehicle and p.vehicle.has_method("is_tank"):
+		var t: Node3D = p.vehicle
+		var gun := "gun ready" if t.reload <= 0.0 else "loading %.1f s" % t.reload
+		weapon_l.text = "Tank   %d km/h   %s   armour %d%%" % [int(absf(t.speed) * 3.6), gun, int(maxf(t.health, 0.0) / 9.0)]
 	elif p.vehicle:
 		var c: Node3D = p.vehicle
 		weapon_l.text = "%s   %d km/h   %s   %d rpm" % [c.kind_name(), int(absf(c.speed) * 3.6), c.gear_name(), int(roundf(c.rpm / 50.0) * 50.0)]

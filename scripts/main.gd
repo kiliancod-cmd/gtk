@@ -9,6 +9,8 @@ const Hud = preload("res://scripts/hud.gd")
 const NPC = preload("res://scripts/npc.gd")
 const Car = preload("res://scripts/car.gd")
 const Airplane = preload("res://scripts/plane.gd")
+const Jet = preload("res://scripts/jet.gd")
+const Tank = preload("res://scripts/tank.gd")
 
 const PEDS := 45
 const TRAFFIC := 18
@@ -68,10 +70,15 @@ func _ready() -> void:
 		add_child(c)
 	for i in city.plane_spots.size():
 		_net_register(_spawn_plane(city.plane_spots[i], i), "plane%d" % i)
+	var counts := {"jet": 0, "tank": 0}
+	for i in city.military_spots.size():
+		var s: Array = city.military_spots[i]
+		_net_register(_spawn_military(s, counts[s[2]]), "%s%d" % [s[2], counts[s[2]]])
+		counts[s[2]] += 1
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	Game.say("Welcome to Cubeburg")
 	Game.say("Your car is right behind you. Press F to get in.")
-	Game.say("The airfield is east of the city.")
+	Game.say("The airfield is east of the city, the air base (jets and tanks) south.")
 	if Net.active:
 		Net.world_built()
 		if Net.is_host:
@@ -97,6 +104,11 @@ func net_spawn_vehicle(kind: String, paint: Color, xf: Transform3D) -> Node3D:
 	if parts[0] == "plane":
 		v = Airplane.new()
 		v.paint = paint
+	elif parts[0] == "jet":
+		v = Jet.new()
+		v.paint = paint
+	elif parts[0] == "tank":
+		v = Tank.new()
 	else:
 		var c := Car.new()
 		c.police = parts[0] == "police"
@@ -220,6 +232,20 @@ func _spawn_plane(spot: Array, scheme := -1) -> Node3D:
 	return p
 
 
+func _spawn_military(spot: Array, n := 0) -> Node3D:
+	var v: Node3D
+	if spot[2] == "jet":
+		var j := Jet.new()
+		j.scheme = n % Jet.JET_SCHEMES.size()
+		v = j
+	else:
+		v = Tank.new()
+	v.position = spot[0] + Vector3.UP * 0.05
+	v.rotation.y = spot[1]
+	add_child(v)
+	return v
+
+
 func _physics_process(delta: float) -> void:
 	tick -= delta
 	police_tick -= delta
@@ -246,7 +272,7 @@ func _maintain() -> void:
 		_spawn_ped(_random_corner_far(45.0, 120.0))
 	var cars := 0
 	for v in get_tree().get_nodes_in_group("vehicle"):
-		if v.has_method("is_plane"):
+		if v.has_method("is_plane") or v.has_method("is_tank"):
 			continue
 		var d: float = v.global_position.distance_to(pp)
 		if v == player.vehicle or v.net_key != "" or v.has_meta("keep"):
@@ -268,6 +294,17 @@ func _maintain() -> void:
 				taken = true
 		if not taken:
 			_spawn_plane(s)
+	# ... and the jets and tanks at the air base
+	for s in city.military_spots:
+		var spot: Vector3 = s[0]
+		if pp.distance_to(spot) < 80.0:
+			continue
+		var taken := false
+		for v in get_tree().get_nodes_in_group("vehicle"):
+			if v.has_method("is_jet" if s[2] == "jet" else "is_tank") and v.global_position.distance_to(spot) < 10.0:
+				taken = true
+		if not taken:
+			_spawn_military(s)
 
 
 func _police() -> void:

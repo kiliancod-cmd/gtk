@@ -18,6 +18,13 @@ const SCHEMES := [
 const STALL := 16.0       # m/s: no lift below this
 const FLY := 25.0         # m/s: full lift
 
+# The fighter jet (jet.gd) reuses all of this and changes these
+var stall_v := STALL
+var fly_v := FLY
+var pitch_rate := 0.85
+var roll_rate := 1.7
+var yaw_rate := 0.35
+
 var driver := "none"
 var throttle := 0.0       # the lever
 var prop_rpm := 0.0
@@ -67,19 +74,57 @@ func _ready() -> void:
 	floor_max_angle = deg_to_rad(30)
 	var cs := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
-	bs.size = Vector3(5.0, 1.6, 7.6)
+	bs.size = _hull_size()
 	cs.shape = bs
-	cs.position.y = 0.8
+	cs.position.y = bs.size.y * 0.5
 	add_child(cs)
+	var sch: Array = _schemes()
 	if scheme < 0:
 		scheme = 0
-		for i in SCHEMES.size():
-			if SCHEMES[i][1].is_equal_approx(paint):
+		for i in sch.size():
+			if sch[i][1].is_equal_approx(paint):
 				scheme = i
-	paint = SCHEMES[scheme][1]
-	_build(SCHEMES[scheme][0], SCHEMES[scheme][1])
+	paint = sch[scheme][1]
+	_build(sch[scheme][0], sch[scheme][1])
+	_sounds()
+
+
+func _hull_size() -> Vector3:
+	return Vector3(5.0, 1.6, 7.6)
+
+
+func _schemes() -> Array:
+	return SCHEMES
+
+
+func _sounds() -> void:
 	engine = Sfx.loop(self, "prop", -4.0, 10.0)
 	engine.stream_paused = true
+
+
+func kind_name() -> String:
+	return "Plane"
+
+
+## Engine response to the throttle lever; returns how much power it makes, 0..1.
+func _spool(delta: float) -> float:
+	var want_rpm := 0.0 if driver == "none" and throttle < 0.02 else 700.0 + throttle * 1800.0
+	prop_rpm = move_toward(prop_rpm, want_rpm, 900.0 * delta)
+	return clampf((prop_rpm - 700.0) / 1800.0, 0.0, 1.0)
+
+
+## Forward push from the engine in m/s², before drag and gravity.
+func _thrust(power: float) -> float:
+	return power * 4.6 * maxf(1.0 - speed / 75.0, 0.0)
+
+
+func _drag() -> float:
+	return 0.0009 * speed * speed
+
+
+func _weapons(_delta: float) -> void:
+	if Input.is_action_pressed("shoot") and cooldown <= 0.0:
+		_fire()
 
 
 func _build(main_c: Color, stripe_c: Color) -> void:
@@ -215,8 +260,7 @@ func _physics_process(delta: float) -> void:
 		pitch_in = clampf(Input.get_axis("back", "forward") + Input.get_axis("pitch_down", "pitch_up") + m_pitch, -1.0, 1.0)
 		roll_in = clampf(Input.get_axis("left", "right") + m_roll, -1.0, 1.0)
 		yaw_in = Input.get_axis("yaw_right", "yaw_left")
-		if Input.is_action_pressed("shoot") and cooldown <= 0.0:
-			_fire()
+		_weapons(delta)
 	else:
 		throttle = move_toward(throttle, 0.0, 0.15 * delta)
 	m_pitch = move_toward(m_pitch, 0.0, 6.0 * delta)
@@ -226,19 +270,17 @@ func _physics_process(delta: float) -> void:
 	_yaw_in = yaw_in
 
 	# Engine spools up and down behind the lever
-	var want_rpm := 0.0 if driver == "none" and throttle < 0.02 else 700.0 + throttle * 1800.0
-	prop_rpm = move_toward(prop_rpm, want_rpm, 900.0 * delta)
-	var power := clampf((prop_rpm - 700.0) / 1800.0, 0.0, 1.0)
+	var power := _spool(delta)
 	var grounded := is_on_floor()
 	var fwd := -global_transform.basis.z
-	var thrust := power * 4.6 * maxf(1.0 - speed / 75.0, 0.0)
-	var drag := 0.0009 * speed * speed
+	var thrust := _thrust(power)
+	var drag := _drag()
 	if grounded:
 		drag += 0.25 + (2.5 if throttle < 0.05 else 0.0)
 	else:
 		thrust -= 9.8 * fwd.y * 0.85
 	speed = maxf(speed + (thrust - drag) * delta, 0.0)
-	var lift := clampf((speed - STALL) / (FLY - STALL), 0.0, 1.0)
+	var lift := clampf((speed - stall_v) / (fly_v - stall_v), 0.0, 1.0)
 	if grounded:
 		# Taxi: A/D steer the nose wheel; pull up once fast enough to fly
 		var steer_in := -Input.get_axis("left", "right") if driver == "player" else 0.0
@@ -251,10 +293,10 @@ func _physics_process(delta: float) -> void:
 			global_transform.basis = Basis(Quaternion(global_transform.basis.orthonormalized()).slerp(Quaternion(level), clampf(5.0 * delta, 0, 1)))
 	else:
 		nose_wheel.rotation.y = 0.0
-		var ctl := 0.2 + 0.8 * clampf((speed - 8.0) / 22.0, 0.0, 1.0)
-		rotate_object_local(Vector3.RIGHT, pitch_in * 0.85 * delta * ctl)
-		rotate_object_local(Vector3.FORWARD, roll_in * 1.7 * delta * ctl)
-		rotate_object_local(Vector3.UP, yaw_in * 0.35 * delta * ctl)
+		var ctl := 0.2 + 0.8 * clampf((speed - stall_v * 0.5) / (fly_v * 1.2 - stall_v * 0.5), 0.0, 1.0)
+		rotate_object_local(Vector3.RIGHT, pitch_in * pitch_rate * delta * ctl)
+		rotate_object_local(Vector3.FORWARD, roll_in * roll_rate * delta * ctl)
+		rotate_object_local(Vector3.UP, yaw_in * yaw_rate * delta * ctl)
 		# Let go of A/D and the wings level out by themselves
 		if absf(roll_in) < 0.1:
 			rotate_object_local(Vector3.FORWARD, global_transform.basis.x.y * 1.0 * delta * ctl)

@@ -15,7 +15,7 @@ extends Node
 
 const PORT := 24565
 const MAX_PLAYERS := 4
-const VERSION := 3
+const VERSION := 4
 const SEND_RATE := 20.0
 const SLOT_COLORS := [Color(0.92, 0.32, 0.22), Color(0.2, 0.45, 0.95), Color(0.25, 0.75, 0.3), Color(0.95, 0.8, 0.15)]
 const SLOT_NAMES := ["red", "blue", "green", "yellow"]
@@ -300,6 +300,10 @@ func register(v: Node3D, key: String) -> void:
 
 
 static func kind_of(v: Node) -> String:
+	if v.has_method("is_tank"):
+		return "tank"
+	if v.has_method("is_jet"):
+		return "jet"
 	if v.has_method("is_plane"):
 		return "plane"
 	if v.police:
@@ -358,7 +362,8 @@ func _physics_process(delta: float) -> void:
 		if moving or v.net_send_once:
 			v.net_send_once = false
 			var thr: float = v.throttle
-			_vstate.rpc(key, v.global_transform, v.speed, thr)
+			var aux: Vector2 = v.net_aux() if v.has_method("net_aux") else Vector2.ZERO
+			_vstate.rpc(key, v.global_transform, v.speed, thr, aux)
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered", 1)
@@ -380,12 +385,14 @@ func _pstate(pos: Vector3, yaw: float, spd: float, flags: int, vkey: String, hea
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered", 2)
-func _vstate(key: String, xf: Transform3D, spd: float, thr: float) -> void:
+func _vstate(key: String, xf: Transform3D, spd: float, thr: float, aux: Vector2) -> void:
 	if not world_ready:
 		return
 	var v = vehicles.get(key)
 	if v != null and is_instance_valid(v) and v.net_puppet:
 		v.net_target(xf, spd, thr)
+		if v.has_method("net_aim"):
+			v.net_aim(aux)
 
 
 # ---------------------------------------------------------------- vehicles
@@ -510,18 +517,19 @@ func _shot(from: Vector3, to: Vector3, sound: String, hit: bool) -> void:
 		Sfx.play("impact", to, -8.0, 1.0, 4.0)
 
 
-func rocket(pos: Vector3, dir: Vector3, speed: float) -> void:
+func rocket(pos: Vector3, dir: Vector3, speed: float, sound := "rocket") -> void:
 	if active:
-		_rocket.rpc(pos, dir, speed)
+		_rocket.rpc(pos, dir, speed, sound)
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _rocket(pos: Vector3, dir: Vector3, speed: float) -> void:
+func _rocket(pos: Vector3, dir: Vector3, speed: float, sound: String) -> void:
 	if not world_ready:
 		return
 	# Just for show: the shooter's own rocket decides where the explosion is
-	Game.spawn_rocket(pos, dir, null, speed, true)
-	Sfx.play("rocket", pos, 0.0, 1.0, 16.0)
+	var shell := sound == "tank_gun"
+	Game.spawn_rocket(pos, dir, null, speed, true, shell)
+	Sfx.play(sound, pos, 8.0 if shell else 0.0, 1.0, 30.0 if shell else 16.0)
 
 
 func explode(pos: Vector3, radius: float, dmg: float) -> void:

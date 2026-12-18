@@ -1,6 +1,6 @@
 # Cubeburg
 
-A voxel open-world sandbox made with [Godot 4.8](https://godotengine.org). Steal cars, fly planes, rob shops and people, outrun the police, and blow holes in buildings until they come down.
+A voxel open-world sandbox made with [Godot 4.8](https://godotengine.org). Steal cars, fly planes, take a fighter jet or a tank from the air base, rob shops and people, outrun the police, and blow holes in buildings until they come down.
 
 ## Play it
 
@@ -20,11 +20,15 @@ A voxel open-world sandbox made with [Godot 4.8](https://godotengine.org). Steal
 | Handbrake | Space (in a car) |
 | Rob a person | E (stand in front of them, gun out) |
 | Hold up a shop | Walk in, aim at the clerk (right click), keep aiming |
-| Get in / out of a car or plane | F |
+| Get in / out of a car, plane, jet or tank | F |
 | Show / hide controls | H |
 | Free the mouse | Esc (click to grab it again) |
 
 **Flying:** Shift gives more power, Ctrl less. W pulls the nose up, S pushes it down, A/D bank left and right (let go and the wings level out), Q/E rudder; the mouse steers too. Left click fires rockets. Give it full power on the runway, then hold W to take off. Press F in the air to bail out with a parachute.
+
+**Fighter jet:** same controls as the plane. Throttle all the way up lights the afterburner. Left click fires the cannon (it takes chunks out of walls), right click fires missiles. Getting out in the air fires the ejection seat.
+
+**Tank:** W/S drive, A/D turn (on the spot when standing still). The turret and gun turn towards wherever you look, at their own pace. Left click fires a shell; reloading takes 2.5 seconds.
 
 ## Playing online (up to 4 players)
 
@@ -39,12 +43,13 @@ It is made for [Tailscale](https://tailscale.com), which puts your computers on 
 
 The first time you host, Windows asks whether Godot may use the network: allow it, or friends cannot connect. On the same Wi-Fi it also works without Tailscale, using the host's Wi-Fi address.
 
-What is shared: every player (in their own colour, with a name tag and a marker on the minimap), the cars and planes they use, shots, rockets, explosions and all building damage. You can shoot and run over each other. Pedestrians, traffic and police are separate for each player, and so are money and wanted level.
+What is shared: every player (in their own colour, with a name tag and a marker on the minimap), the cars, planes, jets and tanks they use (including where each tank's turret points), shots, rockets, explosions and all building damage. You can shoot and run over each other. Pedestrians, traffic and police are separate for each player, and so are money and wanted level.
 
 ## What's in it
 
 - **The city:** 12 by 12 blocks. Glass and office towers downtown (some step back as they rise, with spires, machine rooms and water tanks on the roofs), offices around them, houses with stepped roofs and lawns on the edges, and warehouses with chimneys in the south-east corner. Streets have lamps, traffic lights, crosswalks, benches, bins, hydrants and trees; there are parks with ponds and flower beds, and plazas with fountains.
-- **Destructible city:** every building is made of half-metre voxels. Bullets chip small bites out of them, rockets blast holes, and fast cars smash through walls. Cut through a building's base and everything above breaks off and falls.
+- **Destructible city:** every building is made of half-metre voxels. Bullets chip small bites out of them, rockets blast holes, and fast cars smash through walls. Cut right through a building's base and everything above breaks off and falls.
+- **Building physics:** damage the base on one side (most of a floor gone, or the weight above no longer resting over what is left) and the building leans towards the damage and topples over. As it comes down it smashes holes in whatever it hits, flattens anyone underneath, and if it ends up propped on a stump or on the building next door, its weight grinds through that too. Online, the host decides what breaks so everybody sees the same city.
 - **Traffic and pedestrians:** cars follow the road grid and stop for obstacles. People walk the sidewalks and run from gunfire.
 - **Dismemberment:** a bullet can take off the head, arm or leg it hits; explosions and fast cars tear several parts off. Parts tumble away with a spray of blood, and bodies leave a spreading pool. Shooting a body keeps pulling it apart.
 - **Crime:** carjack drivers (F next to a car), mug people (E with a gun out), and hold up shops: walk inside, point your gun at the clerk behind the counter and keep it there. They put their hands up and throw bundles of cash at you. Look away for too long and they duck behind the counter. About half the time the clerk hits the alarm, which brings more heat. Shops pay more than people; the jewelry store and the bank pay the most.
@@ -53,6 +58,9 @@ What is shared: every player (in their own colour, with a name tag and a marker 
 - **Sound:** all sound effects are generated in code when the game starts (footsteps, gunshots, explosions, engines, tire screeches, crashes, police sirens, plane propellers, shop alarms, cash pickups). No audio files needed. Engines are built from individual cylinder firings (a four-cylinder for normal cars, a deep, burbly V8 for sports cars), recorded at a low and a high rpm and blended to follow the engine's rpm, so you hear every gear change. Engines start with a starter motor, sports cars pop and crackle when you shift or lift off.
 - **Wanted level (0–5 stars):** police cars chase you, officers get out and shoot. Stay out of their sight to cool off.
 - **Airfield** east of the city with small high-wing planes that can take off, crash, and fire rockets. The engine needs a moment to spool up; give it full throttle down the runway and pull up at about 90 km/h. The plane tops out around 160 km/h, climbing costs speed and diving gains it, and below about 70 km/h the wings stall and the nose drops (the HUD warns you). Bank to turn. Ailerons, elevator and rudder move with your controls, and the nav lights and strobes blink.
+- **Air base** south of the city, past the guarded gate at the end of the main southern street: hangars, barracks, a control tower, fuel tanks, a radar and a long runway. Two **fighter jets** (one on the apron, one waiting at the west end of the runway) and two **tanks** by the gate. Taking one is a serious crime.
+  - **Jet:** the turbine spools up over a few seconds. It lifts off at about 220 km/h after roughly 130 m of runway, reaches about 400 km/h on afterburner and can climb straight up. The gear tucks away in flight, and the exhaust glows orange on afterburner.
+  - **Tank:** slow (about 40 km/h) but very hard to destroy. It drives straight through walls, shoves cars aside and runs people over. Its shells blow bigger holes than rockets. The tracks and wheels turn as it drives and the barrel recoils when it fires.
 - If you die you wake up at the clinic and pay 10% of your cash as a medical bill.
 
 ## Project layout
@@ -61,15 +69,17 @@ What is shared: every player (in their own colour, with a name tag and a marker 
 main.tscn             entry scene (everything is built in code)
 scripts/game.gd       global state: money, wanted level, explosions, effects
 scripts/main.gd       world setup, spawning traffic/people/police
-scripts/city.gd       city generator (districts, buildings, shops, parks, street decor, airfield)
+scripts/city.gd       city generator (districts, buildings, shops, parks, street decor, airfield, air base)
 scripts/humanoid.gd   blocky people, their walk cycle, and knocking off limbs
-scripts/voxel_building.gd  destructible voxel buildings
-scripts/falling_chunk.gd   building pieces that break off and fall
+scripts/voxel_building.gd  destructible voxel buildings, and when they lose their footing
+scripts/falling_chunk.gd   building pieces that break off, topple and fall
 scripts/player.gd     on-foot player, weapons, robbing
 scripts/npc.gd        pedestrians and police officers
 scripts/car.gd        cars: engine, gearbox, tyres, player, traffic AI and police AI
 scripts/car_model.gd  how each kind of car looks (also used for plane parts)
 scripts/plane.gd      airplanes
+scripts/jet.gd        fighter jet (built on plane.gd)
+scripts/tank.gd       tank
 scripts/camera_rig.gd third-person / chase camera
 scripts/hud.gd        HUD, minimap, messages
 scripts/sfx.gd        sound effects synthesized in code, and playback
@@ -79,6 +89,7 @@ scripts/remote_player.gd  other players as seen on your screen
 scripts/menu.gd       start menu (menu.tscn is the first scene)
 tests/smoke.tscn      automated test that plays through the main features
 tests/perf.tscn       timing check: load time and the cost of explosions and collapses
+tests/military.tscn   building toppling, fighter jet and tank check
 tests/drive.tscn      driving check: acceleration, gear changes, top speed, braking
 tests/net_test.gd     online test: a host and clients on one computer (commands at the top of the file)
 ```

@@ -1,7 +1,8 @@
 extends Node3D
 ## Generates the city: a grid of roads with downtown towers in the middle,
 ## offices around them, houses on the edges and warehouses in the south-east,
-## plus parks, plazas, street furniture and an airfield to the east.
+## plus parks, plazas, street furniture, an airfield to the east and a
+## military air base to the south (fighter jets and tanks).
 ## The same seed gives the same city on every computer (needed online).
 
 const VB = preload("res://scripts/voxel_building.gd")
@@ -13,6 +14,9 @@ const CITY := B * NB     # 480 m
 const ROAD_HALF := 6.0
 const LANE := 3.0
 const SPAWN := Vector2i(11, 11)   # sidewalk corner where players start
+const BASE_Z := CITY + 50.0       # the air base runs from here to BASE_Z + BASE_D
+const BASE_D := 230.0
+const GATE_X := 240.0             # where the road from the city enters the base
 
 const WALLS_DOWN := [Color(0.55, 0.6, 0.66), Color(0.45, 0.5, 0.55), Color(0.82, 0.8, 0.76), Color(0.35, 0.38, 0.42),
 	Color(0.7, 0.74, 0.78), Color(0.62, 0.58, 0.52)]
@@ -36,6 +40,7 @@ const FLOWERS := [Color(0.95, 0.3, 0.35), Color(1.0, 0.85, 0.2), Color(0.75, 0.4
 var rng := RandomNumberGenerator.new()
 var buildings: Array = []
 var plane_spots: Array = []   # [position, yaw]
+var military_spots: Array = []   # [position, yaw, "jet" or "tank"]
 var _shop_i := 0
 var _mm := {}                 # decoration boxes, merged into one MultiMesh per colour
 
@@ -49,6 +54,7 @@ func generate(seed_value: int) -> void:
 	_markings()
 	_intersections()
 	_airfield()
+	_airbase()
 	_build_decor()
 
 
@@ -165,15 +171,16 @@ func _build_decor() -> void:
 
 func _ground() -> void:
 	var w := CITY + 250.0
-	var d := CITY + 100.0
+	var z1 := BASE_Z + BASE_D
+	var d := z1 + 50.0
 	var cx := (CITY + 150.0) * 0.5
-	var cz := CITY * 0.5
-	# One big asphalt slab under everything (city + airfield)
+	var cz := (z1 - 50.0) * 0.5
+	# One big asphalt slab under everything (city, airfield and air base)
 	_solid(Vector3(w, 1, d), Vector3(cx, -0.5, cz), Color(0.2, 0.2, 0.22))
 	# Low concrete walls around the edge so cars don't drive off the world
 	var c := Color(0.6, 0.6, 0.58)
 	_solid(Vector3(w, 2, 1), Vector3(cx, 1, -50), c)
-	_solid(Vector3(w, 2, 1), Vector3(cx, 1, CITY + 50), c)
+	_solid(Vector3(w, 2, 1), Vector3(cx, 1, z1), c)
 	_solid(Vector3(1, 2, d), Vector3(-50, 1, cz), c)
 	_solid(Vector3(1, 2, d), Vector3(CITY + 200, 1, cz), c)
 	# Grass outside the road grid
@@ -181,6 +188,119 @@ func _ground() -> void:
 	_deco(Vector3(CITY + 56, 0.02, 44), Vector3(CITY * 0.5 - 22, 0.01, -28), g)
 	_deco(Vector3(CITY + 56, 0.02, 44), Vector3(CITY * 0.5 - 22, 0.01, CITY + 28), g)
 	_deco(Vector3(44, 0.02, CITY - 12), Vector3(-28, 0.01, CITY * 0.5), g)
+
+
+## Military air base south of the city: a fence with a guarded gate, hangars,
+## an apron with fighter jets and tanks, and a long runway running east-west.
+func _airbase() -> void:
+	var x0 := -50.0
+	var x1 := CITY + 200.0
+	var mid := (x0 + x1) * 0.5
+	var olive := Color(0.36, 0.4, 0.3)
+	var concrete := Color(0.55, 0.55, 0.52)
+	# Grass over the whole base, then the paved parts on top
+	_deco(Vector3(x1 - x0, 0.02, BASE_D), Vector3(mid, 0.01, BASE_Z + BASE_D * 0.5), Color(0.38, 0.52, 0.3))
+	# Fence along the city side, with a gate where the road comes in
+	var fence := Color(0.45, 0.47, 0.45)
+	for seg in [[x0, GATE_X - 9.0], [GATE_X + 9.0, x1]]:
+		var len: float = seg[1] - seg[0]
+		var cxs: float = (seg[0] + seg[1]) * 0.5
+		_solid(Vector3(len, 2.6, 0.3), Vector3(cxs, 1.3, BASE_Z), fence)
+		_deco(Vector3(len, 0.12, 0.5), Vector3(cxs, 2.7, BASE_Z), Color(0.3, 0.3, 0.3))
+		var px: float = seg[0] + 2.0
+		while px < seg[1]:
+			_deco(Vector3(0.18, 3.0, 0.18), Vector3(px, 1.5, BASE_Z + 0.2), Color(0.3, 0.32, 0.3))
+			px += 6.0
+	# Road from the city's southern street to the gate, and through it
+	_deco(Vector3(12, 0.03, BASE_Z - CITY + 20.0), Vector3(GATE_X, 0.025, (CITY + BASE_Z + 20.0) * 0.5 + 3.0), Color(0.2, 0.2, 0.22))
+	for s in [-1.0, 1.0]:
+		# Guard huts and a raised barrier
+		_solid(Vector3(3, 3, 3), Vector3(GATE_X + s * 12.0, 1.5, BASE_Z - 3.0), Color(0.82, 0.8, 0.72))
+		_deco(Vector3(3.4, 0.25, 3.4), Vector3(GATE_X + s * 12.0, 3.1, BASE_Z - 3.0), olive)
+		_deco(Vector3(1.6, 0.9, 0.05), Vector3(GATE_X + s * 12.0, 1.9, BASE_Z - 4.52), Color(0.3, 0.45, 0.55))
+	_deco(Vector3(0.3, 7.0, 0.3), Vector3(GATE_X - 7.5, 4.0, BASE_Z - 0.6), Color(0.85, 0.15, 0.12), false, 0.0)
+	for k in 6:
+		_deco(Vector3(0.32, 0.9, 0.32), Vector3(GATE_X - 7.5, 1.0 + k * 1.2, BASE_Z - 0.6), Color(0.95, 0.95, 0.95) if k % 2 == 0 else Color(0.85, 0.15, 0.12))
+	var sign := Label3D.new()
+	sign.text = "CUBEBURG AIR BASE\nRESTRICTED AREA"
+	sign.font_size = 120
+	sign.pixel_size = 0.02
+	sign.modulate = Color(1, 0.95, 0.85)
+	sign.outline_size = 12
+	sign.position = Vector3(GATE_X, 9.0, BASE_Z - 4.0)
+	sign.rotation.y = PI
+	sign.double_sided = false
+	add_child(sign)
+	# Apron in front of the hangars
+	var apron_z := BASE_Z + 48.0
+	_deco(Vector3(330, 0.03, 70), Vector3(GATE_X, 0.025, apron_z), concrete)
+	for k in 12:
+		_deco(Vector3(0.3, 0.035, 70), Vector3(GATE_X - 165.0 + k * 30.0, 0.03, apron_z), Color(0.5, 0.5, 0.47))
+	# Runway: 40 m wide, the full width of the base
+	var rz := BASE_Z + 165.0
+	_deco(Vector3(x1 - x0 - 20.0, 0.04, 40), Vector3(mid, 0.03, rz), Color(0.15, 0.15, 0.16))
+	var x := x0 + 40.0
+	while x < x1 - 40.0:
+		_deco(Vector3(16, 0.05, 0.8), Vector3(x, 0.04, rz), Color(0.95, 0.95, 0.95))
+		x += 32.0
+	for s in [-1.0, 1.0]:
+		_deco(Vector3(x1 - x0 - 30.0, 0.05, 0.6), Vector3(mid, 0.04, rz + s * 18.5), Color(0.95, 0.95, 0.95))
+		# Threshold stripes at both ends
+		var tx: float = mid + s * (x1 - x0 - 50.0) * 0.5
+		for k in 8:
+			_deco(Vector3(14, 0.05, 1.6), Vector3(tx, 0.04, rz - 15.0 + k * 4.3), Color(0.95, 0.95, 0.95))
+		# Edge lights
+		var lx := x0 + 20.0
+		while lx < x1 - 15.0:
+			_deco(Vector3(0.3, 0.3, 0.3), Vector3(lx, 0.15, rz + s * 21.0), Color(1.0, 0.85, 0.4), true)
+			lx += 25.0
+	for e in [[x0 + 45.0, "09"], [x1 - 45.0, "27"]]:
+		var num := Label3D.new()
+		num.text = e[1]
+		num.font_size = 256
+		num.pixel_size = 0.04
+		num.modulate = Color(0.95, 0.95, 0.95)
+		num.outline_size = 0
+		num.position = Vector3(e[0], 0.08, rz)
+		num.rotation = Vector3(-PI / 2, -PI / 2 if e[1] == "09" else PI / 2, 0)
+		add_child(num)
+	# Taxiways from the apron down to the runway
+	for tx in [GATE_X - 110.0, GATE_X + 110.0]:
+		_deco(Vector3(20, 0.035, rz - 20.0 - (apron_z + 35.0)), Vector3(tx, 0.028, (rz - 20.0 + apron_z + 35.0) * 0.5), Color(0.22, 0.22, 0.23))
+		var ty := apron_z + 36.0
+		while ty < rz - 21.0:
+			_deco(Vector3(0.4, 0.04, 3.0), Vector3(tx, 0.035, ty), Color(0.95, 0.8, 0.15))
+			ty += 6.0
+	# Hangars, barracks, a control tower and a radar on the north side
+	var hangar_c := [Color(0.42, 0.45, 0.38), Color(0.5, 0.5, 0.46)]
+	var hz := BASE_Z + 6.0
+	for i in 2:
+		var hx := GATE_X - 160.0 + i * 40.0
+		_new_building(Vector3(hx, 0, hz), Vector3i(32, 11, 26), hangar_c[i], Color(0.25, 0.3, 0.32), Color(0.3, 0.33, 0.3), VB.S_WAREHOUSE)
+	for i in 2:
+		var hx := GATE_X + 50.0 + i * 40.0
+		_new_building(Vector3(hx, 0, hz), Vector3i(32, 11, 26), hangar_c[(i + 1) % 2], Color(0.25, 0.3, 0.32), Color(0.3, 0.33, 0.3), VB.S_WAREHOUSE)
+	_new_building(Vector3(x0 + 8.0, 0, hz + 2.0), Vector3i(26, 7, 12), Color(0.78, 0.74, 0.62), Color(0.3, 0.38, 0.42), Color(0.35, 0.3, 0.28), VB.S_HOUSE)
+	_new_building(Vector3(x0 + 8.0, 0, hz + 22.0), Vector3i(26, 7, 12), Color(0.74, 0.72, 0.62), Color(0.3, 0.38, 0.42), Color(0.35, 0.3, 0.28), VB.S_HOUSE)
+	var tower := _new_building(Vector3(x1 - 70.0, 0, BASE_Z + 100.0), Vector3i(5, 20, 5), Color(0.8, 0.8, 0.76), Color(0.3, 0.4, 0.45), Color(0.4, 0.4, 0.42), VB.S_PLAIN)
+	_rider(tower, -2, -2, Vector3i(9, 4, 9), Color(0.8, 0.8, 0.76), Color(0.25, 0.45, 0.55), Color(0.3, 0.3, 0.32), VB.S_CURTAIN)
+	_solid(Vector3(1.2, 6, 1.2), Vector3(x1 - 30.0, 3, BASE_Z + 20.0), Color(0.6, 0.6, 0.6))
+	_deco(Vector3(7, 3.5, 0.4), Vector3(x1 - 30.0, 7.5, BASE_Z + 20.0), Color(0.85, 0.85, 0.85), false, 0.5)
+	# Fuel tanks, sandbags, crates
+	for i in 3:
+		_new_building(Vector3(x1 - 45.0 + (i % 2) * 12.0, 0, BASE_Z + 45.0 + i * 12.0), Vector3i(8, 6, 8), Color(0.75, 0.75, 0.7), Color(0.3, 0.3, 0.3), Color(0.6, 0.6, 0.58), VB.S_PLAIN)
+	for k in 10:
+		var bx := GATE_X - 20.0 + (k % 5) * 10.0
+		_solid(Vector3(3.0, 0.9, 1.0), Vector3(bx, 0.45, BASE_Z + 18.0 + (k / 5) * 26.0), Color(0.7, 0.62, 0.45))
+	for k in 6:
+		_solid(Vector3(1.6, 1.6, 1.6), Vector3(GATE_X + 145.0 + (k % 3) * 1.8, 0.8 + (k / 3) * 1.6, BASE_Z + 75.0), olive)
+	# Parking: jets on the apron and one waiting at the end of the runway, tanks by the gate
+	military_spots = [
+		[Vector3(x0 + 30.0, 0, rz), -PI / 2, "jet"],
+		[Vector3(GATE_X - 70.0, 0, apron_z + 6.0), PI, "jet"],
+		[Vector3(GATE_X + 22.0, 0, BASE_Z + 30.0), 0.0, "tank"],
+		[Vector3(GATE_X + 34.0, 0, BASE_Z + 30.0), 0.0, "tank"],
+	]
 
 
 # ---------------------------------------------------------------- blocks

@@ -187,9 +187,10 @@ func tracer(from: Vector3, to: Vector3, c := Color(1, 0.9, 0.4)) -> void:
 	get_tree().create_timer(0.05).timeout.connect(mi.queue_free)
 
 
-func spawn_rocket(pos: Vector3, dir: Vector3, src: Node, speed := 70.0, visual_only := false) -> void:
+func spawn_rocket(pos: Vector3, dir: Vector3, src: Node, speed := 70.0, visual_only := false, shell := false) -> void:
 	var r := Rocket.new()
 	r.visual_only = visual_only
+	r.shell = shell
 	r.velocity = dir.normalized() * speed
 	r.shooter = src
 	world.add_child(r)

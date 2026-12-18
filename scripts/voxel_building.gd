@@ -6,6 +6,9 @@ extends StaticBody3D
 ## damaged is still a solid box, so it only meshes its outside and collides as
 ## a plain box. Support is checked on a coarse grid of 1 m cells: when a cell is
 ## emptied, anything no longer connected to the ground breaks off and falls.
+## Each 1 m layer also has to carry the weight above it: when too much of a
+## layer is gone, or what is left stands off to one side of the weight it holds,
+## everything above it tips over towards the damage (see _check_stability).
 
 const FallingChunk = preload("res://scripts/falling_chunk.gd")
 
@@ -82,6 +85,12 @@ var cd := 1
 var ccount := PackedByteArray()
 var cell_emptied := false
 var emptied_cells := PackedInt32Array()
+# Structure, per 1 m layer: solid cells before any damage and now, and the sums of
+# their x and z (for the centre). Filled in at the first damage.
+var layer_full := PackedInt32Array()
+var layer_n := PackedInt32Array()
+var layer_sx := PackedFloat32Array()
+var layer_sz := PackedFloat32Array()
 # Mesh being built
 var _v := PackedVector3Array()
 var _n := PackedVector3Array()
@@ -213,12 +222,15 @@ func _remove(x: int, y: int, z: int) -> void:
 	var i := _i(x, y, z)
 	if data[i] == EMPTY:
 		return
+	if layer_n.is_empty():
+		_count_layers()
 	data[i] = EMPTY
 	var ci := (x >> 1) + cw * ((z >> 1) + cd * (y >> 1))
 	ccount[ci] -= 1
 	if ccount[ci] == 0:
 		cell_emptied = true
 		emptied_cells.append(ci)
+		_cell_gone(ci)
 	# This chunk, and any neighbouring chunk that can now see into the hole
 	for o in NEIGHBOURS:
 		var nx: int = x + o.x
@@ -660,6 +672,96 @@ func _collapse() -> void:
 				grounded[i] = 1
 		else:
 			_break_off(seen)
+	_check_stability()
+	_check_riders()
+
+
+## How much of each layer is standing (done once, when the building is first hit).
+func _count_layers() -> void:
+	layer_full.resize(chh)
+	layer_n.resize(chh)
+	layer_sx.resize(chh)
+	layer_sz.resize(chh)
+	var plane := cw * cd
+	for y in chh:
+		var n := 0
+		var ax := 0.0
+		var az := 0.0
+		for z in cd:
+			for x in cw:
+				if ccount[y * plane + z * cw + x] > 0:
+					n += 1
+					ax += x + 0.5
+					az += z + 0.5
+		layer_full[y] = n
+		layer_n[y] = n
+		layer_sx[y] = ax
+		layer_sz[y] = az
+
+
+func _cell_gone(ci: int) -> void:
+	if layer_n.is_empty():
+		return
+	var plane := cw * cd
+	var y := ci / plane
+	layer_n[y] -= 1
+	layer_sx[y] -= (ci % cw) + 0.5
+	layer_sz[y] -= ((ci / cw) % cd) + 0.5
+
+
+## Can every layer still carry what is above it? Look for the lowest layer that
+## can't: most of it gone, or the weight above leaning out past what is left.
+## Everything above that layer breaks off in one piece and tips towards the damage.
+## Only uses the voxel data, so every computer online comes to the same answer.
+func _check_stability() -> void:
+	if fallen or layer_n.is_empty() or chh < 4:
+		return
+	var plane := cw * cd
+	var above_n := 0
+	var above_x := 0.0
+	var above_z := 0.0
+	var fail_y := -1
+	var lean := Vector2.ZERO
+	for y in range(chh - 2, -1, -1):
+		above_n += layer_n[y + 1]
+		above_x += layer_sx[y + 1]
+		above_z += layer_sz[y + 1]
+		var n := layer_n[y]
+		var full := layer_full[y]
+		if above_n < 6 or n == 0 or full == 0:
+			continue
+		var frac := float(n) / full
+		if frac >= 0.75:
+			continue
+		var load_c := Vector2(above_x, above_z) / above_n
+		var held_c := Vector2(layer_sx[y], layer_sz[y]) / n
+		var fails := frac < 0.3
+		if not fails:
+			# The weight above must sit well inside what is left of this layer
+			var lo := Vector2(cw, cd)
+			var hi := Vector2(-1, -1)
+			for z in cd:
+				for x in cw:
+					if ccount[y * plane + z * cw + x] > 0:
+						lo = Vector2(minf(lo.x, x), minf(lo.y, z))
+						hi = Vector2(maxf(hi.x, x + 1), maxf(hi.y, z + 1))
+			var mid := (lo + hi) * 0.5
+			var half := (hi - lo) * 0.5 * 0.75
+			fails = absf(load_c.x - mid.x) > half.x or absf(load_c.y - mid.y) > half.y
+		if fails:
+			fail_y = y
+			lean = load_c - held_c
+	if fail_y < 0:
+		return
+	if lean.length() < 0.3:
+		lean = Vector2(1, 0).rotated(float(index % 8) * PI / 4.0)
+	var cells := PackedInt32Array()
+	for i in range((fail_y + 1) * plane, ccount.size()):
+		if ccount[i] > 0:
+			cells.append(i)
+	var piece = _break_off(cells)
+	if piece:
+		piece.topple(Vector3(lean.x, 0, lean.y).normalized())
 	_check_riders()
 
 
@@ -702,7 +804,7 @@ func fall_all() -> void:
 
 
 ## Move a set of coarse cells out of the building into a falling piece.
-func _break_off(cells: PackedInt32Array) -> void:
+func _break_off(cells: PackedInt32Array) -> Node:
 	var plane := cw * cd
 	var lo := Vector3i(sx, sy, sz)
 	var hi := Vector3i(-1, -1, -1)
@@ -732,6 +834,8 @@ func _break_off(cells: PackedInt32Array) -> void:
 					block[(x - lo.x) + w * ((z - lo.z) + dp * (y - lo.y))] = color_index(x, y, z)
 					data[i] = EMPTY
 					count += 1
+		if ccount[cells[k]] > 0:
+			_cell_gone(cells[k])
 		ccount[cells[k]] = 0
 		# The cell's chunk, and the chunks next to it that can now see the gap
 		for o in NEIGHBOURS:
@@ -744,7 +848,9 @@ func _break_off(cells: PackedInt32Array) -> void:
 			touched[ch] = 1
 			dirty[ch] = true
 	if count == 0:
-		return
+		return null
 	var chunk := FallingChunk.new()
+	chunk.src = self
 	get_parent().add_child(chunk)
 	chunk.setup(block, w, h, dp, palette, global_position + Vector3(lo) * VS, count)
+	return chunk

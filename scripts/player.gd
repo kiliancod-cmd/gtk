@@ -214,7 +214,7 @@ func _nearest_vehicle() -> Node3D:
 		if v.wrecked or Net.occupied_by_other(v):
 			continue
 		var d: float = v.global_position.distance_to(global_position)
-		var reach := 6.5 if v.has_method("is_plane") else 3.8
+		var reach := 6.5 if v.has_method("is_plane") else (5.0 if v.has_method("is_tank") else 3.8)
 		if d < reach and d < bd:
 			bd = d
 			best = v
@@ -234,8 +234,14 @@ func _try_enter() -> void:
 		vehicle = v
 		Sfx.play("door", v.global_position, -2.0, 1.0, 4.0)
 		_show(false)
-		var plane := v.has_method("is_plane")
-		Game.cam_rig.follow(v, 16.0 if plane else 7.5, 3.0 if plane else 1.8)
+		if v.has_method("is_jet"):
+			Game.cam_rig.follow(v, 20.0, 3.6)
+		elif v.has_method("is_plane"):
+			Game.cam_rig.follow(v, 16.0, 3.0)
+		elif v.has_method("is_tank"):
+			Game.cam_rig.follow(v, 10.5, 3.4)
+		else:
+			Game.cam_rig.follow(v, 7.5, 1.8)
 		Game.cam_rig.yaw = v.global_rotation.y
 
 
