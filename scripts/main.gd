@@ -1,0 +1,232 @@
+extends Node3D
+## Builds the world and keeps it populated: pedestrians, traffic,
+## planes at the airfield, and police that respond to your wanted level.
+
+const City = preload("res://scripts/city.gd")
+const Player = preload("res://scripts/player.gd")
+const CamRig = preload("res://scripts/camera_rig.gd")
+const Hud = preload("res://scripts/hud.gd")
+const NPC = preload("res://scripts/npc.gd")
+const Car = preload("res://scripts/car.gd")
+const Airplane = preload("res://scripts/plane.gd")
+
+const PEDS := 45
+const TRAFFIC := 18
+const POLICE_BY_STARS := [0, 1, 2, 3, 5, 7]
+
+var city: Node3D
+var player: CharacterBody3D
+var tick := 0.0
+var police_tick := 0.0
+
+
+func _ready() -> void:
+	Game.world = self
+	_environment()
+	city = City.new()
+	add_child(city)
+	city.generate(20261218)
+	Game.city = city
+
+	var rig := CamRig.new()
+	add_child(rig)
+	Game.cam_rig = rig
+
+	player = Player.new()
+	add_child(player)
+	player.global_position = city.corner_pos(Vector2i(9, 7)) + Vector3.UP * 0.2
+	Game.player = player
+	rig.follow(player, 4.5, 1.6)
+	rig.yaw = PI
+
+	var hud := Hud.new()
+	add_child(hud)
+	Game.hud = hud
+
+	# A car waiting right next to you
+	var start_car := _spawn_car(player.global_position + Vector3(-4.5, 0.3, 4), "none", false)
+	start_car.rotation.y = PI / 2
+	for i in PEDS:
+		_spawn_ped(_random_corner_far(0.0, 140.0))
+	for i in TRAFFIC:
+		_spawn_traffic(0.0, 150.0)
+	for i in 2:
+		_spawn_traffic(0.0, 150.0, true)
+	for i in 3:
+		var c := NPC.new()
+		c.is_cop = true
+		c.position = _random_corner_far(30.0, 120.0)
+		add_child(c)
+	for s in city.plane_spots:
+		_spawn_plane(s)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	Game.say("Welcome to Cubeburg")
+	Game.say("Your car is right behind you. Press F to get in.")
+	Game.say("The airfield is east of the city.")
+
+
+func _environment() -> void:
+	var env := Environment.new()
+	var sky := Sky.new()
+	var sm := ProceduralSkyMaterial.new()
+	sm.sky_top_color = Color(0.32, 0.55, 0.9)
+	sm.sky_horizon_color = Color(0.75, 0.82, 0.92)
+	sm.ground_horizon_color = Color(0.7, 0.75, 0.8)
+	sky.sky_material = sm
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.66, 0.66, 0.68)
+	env.ambient_light_energy = 0.85
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.75, 0.82, 0.92)
+	env.fog_density = 0.0011
+	env.fog_sky_affect = 0.0
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 1.1
+	env.adjustment_contrast = 1.08
+	env.ssao_enabled = true
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+	var sun := DirectionalLight3D.new()
+	sun.rotation = Vector3(deg_to_rad(-52), deg_to_rad(35), 0)
+	sun.light_energy = 1.5
+	sun.light_color = Color(1.0, 0.96, 0.88)
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 160.0
+	add_child(sun)
+
+
+func _unhandled_input(e: InputEvent) -> void:
+	if e is InputEventKey and e.pressed and e.physical_keycode == KEY_ESCAPE:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	elif e is InputEventMouseButton and e.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+# ---------------------------------------------------------------- spawning
+
+func _random_corner_far(min_d: float, max_d: float) -> Vector3:
+	var pp := player.global_position if player else Vector3(160, 0, 160)
+	for tries in 40:
+		var c := Vector2i(randi() % city.lattice_n(), randi() % city.lattice_n())
+		var p: Vector3 = city.corner_pos(c)
+		var d := p.distance_to(Vector3(pp.x, 0, pp.z))
+		if d >= min_d and d <= max_d:
+			return p + Vector3(randf_range(-1, 1), 0.2, randf_range(-1, 1))
+	return city.corner_pos(Vector2i(randi() % 16, randi() % 16)) + Vector3.UP * 0.2
+
+
+func _spawn_ped(pos: Vector3) -> void:
+	var n := NPC.new()
+	n.position = pos
+	add_child(n)
+
+
+func _spawn_car(pos: Vector3, drv: String, police: bool) -> Node3D:
+	var c := Car.new()
+	c.police = police
+	c.driver = drv
+	c.paint = Car.COLORS.pick_random()
+	c.position = pos
+	add_child(c)
+	return c
+
+
+func _spawn_traffic(min_d: float, max_d: float, police := false) -> void:
+	var pp := player.global_position
+	for tries in 30:
+		var a := Vector2i(randi() % (city.lattice_n() / 2 + 1), randi() % (city.lattice_n() / 2 + 1))
+		var p: Vector3 = city.intersection(a)
+		var d := p.distance_to(Vector3(pp.x, 0, pp.z))
+		if d < min_d or d > max_d:
+			continue
+		var busy := false
+		for v in get_tree().get_nodes_in_group("vehicle"):
+			if v.global_position.distance_to(p) < 12.0:
+				busy = true
+				break
+		if busy:
+			continue
+		var c := _spawn_car(p + Vector3.UP * 0.3, "police" if police and Game.stars() > 0 else "ai", police)
+		var to: Vector3 = c.target - c.global_position
+		c.rotation.y = atan2(-to.x, -to.z)
+		return
+
+
+func _spawn_plane(spot: Array) -> void:
+	var p := Airplane.new()
+	p.position = spot[0] + Vector3.UP * 0.05
+	p.rotation.y = spot[1]
+	add_child(p)
+
+
+func _physics_process(delta: float) -> void:
+	tick -= delta
+	police_tick -= delta
+	if tick <= 0.0:
+		tick = 1.0
+		_maintain()
+	if police_tick <= 0.0:
+		police_tick = 2.5
+		_police()
+
+
+func _maintain() -> void:
+	var pp := player.global_position
+	var peds := 0
+	for n in get_tree().get_nodes_in_group("npc"):
+		var d: float = n.global_position.distance_to(pp)
+		if d > 150.0 and not (n.is_cop and n.state == "chase"):
+			n.queue_free()
+		elif not n.dead and not n.is_cop:
+			peds += 1
+	for i in mini(PEDS - peds, 4):
+		_spawn_ped(_random_corner_far(45.0, 120.0))
+	var cars := 0
+	for v in get_tree().get_nodes_in_group("vehicle"):
+		if v.has_method("is_plane"):
+			continue
+		var d: float = v.global_position.distance_to(pp)
+		if v == player.vehicle:
+			continue
+		if d > 180.0 and (v.driver == "ai" or v.driver == "none" or v.wrecked):
+			v.queue_free()
+		elif v.driver == "ai":
+			cars += 1
+	for i in mini(TRAFFIC - cars, 2):
+		_spawn_traffic(70.0, 150.0, randf() < 0.1)
+	# Keep planes parked at the airfield
+	for s in city.plane_spots:
+		var spot: Vector3 = s[0]
+		if pp.distance_to(spot) < 60.0:
+			continue
+		var taken := false
+		for v in get_tree().get_nodes_in_group("vehicle"):
+			if v.has_method("is_plane") and v.global_position.distance_to(spot) < 12.0:
+				taken = true
+		if not taken:
+			_spawn_plane(s)
+
+
+func _police() -> void:
+	var s := Game.stars()
+	if s == 0 or player.dead:
+		return
+	var pp := Game.player_body().global_position
+	var units := 0
+	for c in get_tree().get_nodes_in_group("police_car"):
+		if not c.wrecked and c.driver == "police" and c.global_position.distance_to(pp) < 220.0:
+			units += 1
+	# Patrol cars nearby join the chase
+	for c in get_tree().get_nodes_in_group("police_car"):
+		if units >= POLICE_BY_STARS[s]:
+			break
+		if not c.wrecked and c.driver == "ai" and c.global_position.distance_to(pp) < 200.0:
+			c.driver = "police"
+			units += 1
+	if units < POLICE_BY_STARS[s]:
+		_spawn_traffic(60.0, 130.0, true)

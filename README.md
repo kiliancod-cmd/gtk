@@ -1,0 +1,59 @@
+# Cubeburg
+
+A voxel open-world sandbox made with [Godot 4.8](https://godotengine.org). Steal cars, fly planes, rob shops and people, outrun the police, and blow holes in buildings until they come down.
+
+## Play it
+
+1. Install Godot 4.8 (standard version, not .NET) from https://godotengine.org/download
+2. Open Godot, click **Import**, and pick this folder's `project.godot`
+3. Press **F5** (or the ▶ button) to play
+
+## Controls
+
+| Action | Key |
+|---|---|
+| Move / drive | W A S D |
+| Look / aim | Mouse |
+| Shoot / aim | Left click / right click |
+| Weapons (pistol, rifle, rocket launcher) | 1 2 3 or mouse wheel |
+| Sprint / jump | Shift / Space |
+| Handbrake | Space (in a car) |
+| Rob a person or shop | E (stand in front of it) |
+| Get in / out of a car or plane | F |
+| Show / hide controls | H |
+| Free the mouse | Esc (click to grab it again) |
+
+**Flying:** W/S sets throttle. Mouse or arrow keys pitch, A/D or mouse sideways rolls, Q/E rudder, left click fires rockets. Build up speed on the runway, then pull back to take off. Press F in the air to bail out with a parachute.
+
+## What's in it
+
+- **Destructible city:** every building is made of 1 m voxels. Bullets chip them, rockets blast holes, and fast cars smash through walls. Cut through a building's base and everything above breaks off and falls.
+- **Traffic and pedestrians:** cars follow the road grid and stop for obstacles. People walk the sidewalks and run from gunfire.
+- **Crime:** carjack drivers (F next to a car), mug people (E with a gun out), rob shops (E, then stay in the doorway until the register is empty). Shops pay more than people; the jewelry store and the bank pay the most.
+- **Wanted level (0–5 stars):** police cars chase you, officers get out and shoot. Stay out of their sight to cool off.
+- **Airfield** east of the city with planes that can take off, crash, and fire rockets.
+- If you die you wake up at the clinic and pay 10% of your cash as a medical bill.
+
+## Project layout
+
+```
+main.tscn             entry scene (everything is built in code)
+scripts/game.gd       global state: money, wanted level, explosions, effects
+scripts/main.gd       world setup, spawning traffic/people/police
+scripts/city.gd       city generator (roads, blocks, shops, airfield)
+scripts/voxel_building.gd  destructible voxel buildings
+scripts/falling_chunk.gd   building pieces that break off and fall
+scripts/player.gd     on-foot player, weapons, robbing
+scripts/npc.gd        pedestrians and police officers
+scripts/car.gd        cars: player, traffic AI and police AI
+scripts/plane.gd      airplanes
+scripts/camera_rig.gd third-person / chase camera
+scripts/hud.gd        HUD, minimap, messages
+tests/smoke.tscn      automated test that plays through the main features
+```
+
+Run the automated test from a terminal:
+
+```
+godot --headless --path . res://tests/smoke.tscn
+```

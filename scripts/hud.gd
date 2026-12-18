@@ -1,0 +1,247 @@
+extends CanvasLayer
+## On-screen display: money, wanted stars, health, weapon, prompts,
+## messages, robbery progress, minimap and the controls card.
+
+const HELP := """CONTROLS  (H to hide)
+WASD  move / drive        Shift  sprint
+Mouse  look / aim          Space  jump / handbrake
+Left click  shoot          Right click  aim
+1 2 3 / wheel  pistol, rifle, rockets
+E  rob a person or shop (stand in front of it)
+F  get in / out of cars and planes
+Plane:  W/S throttle, mouse or arrows pitch,
+        A/D roll, Q/E rudder, click fires rockets
+        Pull up (mouse back) at speed to take off
+Esc  free the mouse"""
+
+var money_l: Label
+var stars_l: Label
+var health_bar: ProgressBar
+var weapon_l: Label
+var prompt_l: Label
+var big_l: Label
+var feed: VBoxContainer
+var help_l: Label
+var cross: Label
+var prog_box: VBoxContainer
+var prog_bar: ProgressBar
+var prog_l: Label
+var hurt: ColorRect
+var map_cam: Camera3D
+var shown_money := 0.0
+
+
+func _ready() -> void:
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+
+	hurt = ColorRect.new()
+	hurt.color = Color(0.8, 0, 0, 0)
+	hurt.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hurt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(hurt)
+
+	money_l = _label(root, 40, Color(0.45, 0.95, 0.5))
+	money_l.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_place(money_l, Vector2(-360, 20), Vector2(330, 50))
+	money_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
+	stars_l = _label(root, 40, Color(1, 0.85, 0.2))
+	stars_l.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_place(stars_l, Vector2(-360, 70), Vector2(330, 50))
+	stars_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
+	health_bar = ProgressBar.new()
+	health_bar.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_place(health_bar, Vector2(30, -70), Vector2(300, 22))
+	health_bar.show_percentage = false
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Color(0.85, 0.2, 0.25)
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0, 0, 0, 0.55)
+	health_bar.add_theme_stylebox_override("fill", fill)
+	health_bar.add_theme_stylebox_override("background", bg)
+	root.add_child(health_bar)
+
+	weapon_l = _label(root, 24, Color.WHITE)
+	weapon_l.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_place(weapon_l, Vector2(30, -112), Vector2(500, 36))
+
+	prompt_l = _label(root, 26, Color(1, 1, 0.85))
+	prompt_l.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_place(prompt_l, Vector2(-400, -140), Vector2(800, 40))
+	prompt_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+	big_l = _label(root, 84, Color(0.95, 0.25, 0.2))
+	big_l.set_anchors_preset(Control.PRESET_CENTER)
+	_place(big_l, Vector2(-500, -120), Vector2(1000, 120))
+	big_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	big_l.modulate.a = 0.0
+
+	cross = _label(root, 30, Color(1, 1, 1, 0.85))
+	cross.text = "+"
+	cross.set_anchors_preset(Control.PRESET_CENTER)
+	_place(cross, Vector2(-20, -22), Vector2(40, 40))
+	cross.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+	feed = VBoxContainer.new()
+	feed.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_place(feed, Vector2(-460, 130), Vector2(430, 300))
+	feed.alignment = BoxContainer.ALIGNMENT_BEGIN
+	feed.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(feed)
+
+	help_l = _label(root, 18, Color.WHITE)
+	help_l.text = HELP
+	help_l.position = Vector2(24, 20)
+	var hb := StyleBoxFlat.new()
+	hb.bg_color = Color(0.05, 0.06, 0.1, 0.7)
+	hb.set_content_margin_all(14)
+	hb.set_corner_radius_all(8)
+	help_l.add_theme_stylebox_override("normal", hb)
+
+	prog_box = VBoxContainer.new()
+	prog_box.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_place(prog_box, Vector2(-220, -230), Vector2(440, 70))
+	root.add_child(prog_box)
+	prog_l = _label(prog_box, 22, Color.WHITE)
+	prog_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	prog_bar = ProgressBar.new()
+	prog_bar.custom_minimum_size = Vector2(440, 18)
+	prog_bar.show_percentage = false
+	prog_bar.max_value = 1.0
+	var pf := StyleBoxFlat.new()
+	pf.bg_color = Color(0.4, 0.9, 0.45)
+	prog_bar.add_theme_stylebox_override("fill", pf)
+	prog_bar.add_theme_stylebox_override("background", bg)
+	prog_box.add_child(prog_bar)
+	prog_box.visible = false
+
+	_minimap(root)
+	get_tree().create_timer(25.0).timeout.connect(func(): help_l.visible = false)
+	Game.message.connect(_on_message)
+
+
+func _place(c: Control, pos: Vector2, size: Vector2) -> void:
+	c.offset_left = pos.x
+	c.offset_top = pos.y
+	c.offset_right = pos.x + size.x
+	c.offset_bottom = pos.y + size.y
+
+
+func _label(parent: Node, size: int, c: Color) -> Label:
+	var l := Label.new()
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", c)
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+	l.add_theme_constant_override("outline_size", maxi(4, size / 6))
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(l)
+	return l
+
+
+func _minimap(root: Control) -> void:
+	var frame := PanelContainer.new()
+	frame.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_place(frame, Vector2(-270, -270), Vector2(240, 240))
+	var fs := StyleBoxFlat.new()
+	fs.bg_color = Color(0, 0, 0, 0.6)
+	fs.set_border_width_all(3)
+	fs.border_color = Color(0.95, 0.95, 0.95, 0.8)
+	fs.set_content_margin_all(3)
+	frame.add_theme_stylebox_override("panel", fs)
+	root.add_child(frame)
+	var svc := SubViewportContainer.new()
+	svc.stretch = true
+	svc.custom_minimum_size = Vector2(234, 234)
+	frame.add_child(svc)
+	var sv := SubViewport.new()
+	sv.size = Vector2i(234, 234)
+	sv.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	svc.add_child(sv)
+	map_cam = Camera3D.new()
+	map_cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+	map_cam.size = 140.0
+	map_cam.far = 900.0
+	sv.add_child(map_cam)
+	var arrow := _label(frame, 26, Color(1, 0.3, 0.2))
+	arrow.text = "▲"
+	arrow.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	arrow.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+
+
+func _process(delta: float) -> void:
+	var p := Game.player
+	if p == null:
+		return
+	shown_money = move_toward(shown_money, Game.money, maxf(absf(Game.money - shown_money) * 6.0, 40.0) * delta)
+	money_l.text = "$%s" % _commas(int(shown_money))
+	var s := Game.stars()
+	var flash := Game.now() - Game.last_crime < 3.0 and int(Game.now() * 4.0) % 2 == 0
+	stars_l.text = "★".repeat(s) + "☆".repeat(5 - s)
+	stars_l.modulate = Color(1, 1, 1, 0.35 if flash else 1.0)
+	health_bar.value = p.health
+	cross.visible = p.vehicle == null and not p.dead
+	if p.vehicle and p.vehicle.has_method("is_plane"):
+		var v: Node3D = p.vehicle
+		weapon_l.text = "Plane   throttle %d%%   %d km/h   altitude %d m" % [int(v.throttle * 100.0), int(v.speed * 3.6), int(v.global_position.y)]
+	elif p.vehicle:
+		weapon_l.text = "Car   %d km/h" % int(absf(p.vehicle.speed) * 3.6)
+	else:
+		var w: Dictionary = p.weapon()
+		weapon_l.text = "%s   %d" % [w.name, w.ammo]
+	prompt_l.text = p.hint()
+	if Input.is_action_just_pressed("help"):
+		help_l.visible = not help_l.visible
+	hurt.color.a = move_toward(hurt.color.a, 0.0, delta * 1.2)
+	# Minimap camera hovers above the player, rotated with the view
+	var body := Game.player_body()
+	map_cam.global_transform = Transform3D(
+		Basis(Vector3.UP, Game.cam_rig.yaw) * Basis(Vector3.RIGHT, -PI / 2),
+		Vector3(body.global_position.x, body.global_position.y + 200.0, body.global_position.z))
+
+
+func _commas(n: int) -> String:
+	var s := str(absi(n))
+	var out := ""
+	while s.length() > 3:
+		out = "," + s.substr(s.length() - 3) + out
+		s = s.substr(0, s.length() - 3)
+	return ("-" if n < 0 else "") + s + out
+
+
+func _on_message(text: String) -> void:
+	if text == "":
+		return
+	var l := _label(feed, 22, Color.WHITE)
+	l.text = text
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size.x = 430
+	if feed.get_child_count() > 6:
+		feed.get_child(0).queue_free()
+	var tw := create_tween()
+	tw.tween_interval(4.0)
+	tw.tween_property(l, "modulate:a", 0.0, 1.0)
+	tw.tween_callback(l.queue_free)
+
+
+func flash_damage() -> void:
+	hurt.color.a = 0.35
+
+
+func big_text(text: String, secs: float) -> void:
+	big_l.text = text
+	var tw := create_tween()
+	tw.tween_property(big_l, "modulate:a", 1.0, 0.3)
+	tw.tween_interval(secs)
+	tw.tween_property(big_l, "modulate:a", 0.0, 0.6)
+
+
+func set_progress(v: float, text: String) -> void:
+	prog_box.visible = v >= 0.0
+	prog_bar.value = v
+	prog_l.text = text

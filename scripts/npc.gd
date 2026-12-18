@@ -1,0 +1,229 @@
+extends CharacterBody3D
+## Pedestrians and police officers on foot.
+## Pedestrians stroll the sidewalks, flee from gunfire and can be robbed.
+## Officers chase and shoot at the player while there is a wanted level.
+
+const Humanoid = preload("res://scripts/humanoid.gd")
+
+const SHIRTS := [Color(0.2, 0.45, 0.8), Color(0.85, 0.75, 0.2), Color(0.3, 0.65, 0.4), Color(0.9, 0.9, 0.9),
+	Color(0.6, 0.25, 0.6), Color(0.15, 0.15, 0.17), Color(0.95, 0.5, 0.6), Color(0.5, 0.35, 0.25)]
+const PANTS := [Color(0.2, 0.22, 0.3), Color(0.15, 0.15, 0.15), Color(0.45, 0.4, 0.3), Color(0.3, 0.35, 0.5)]
+const SKINS := [Color(0.96, 0.8, 0.66), Color(0.85, 0.65, 0.48), Color(0.62, 0.43, 0.3), Color(0.42, 0.28, 0.2)]
+const HAIRS := [Color(0.1, 0.08, 0.06), Color(0.35, 0.22, 0.1), Color(0.85, 0.7, 0.35), Color(0.6, 0.6, 0.6)]
+
+var model: Node3D
+var is_cop := false
+var health := 50.0
+var dead := false
+var state := "walk"
+var target := Vector3.ZERO
+var cur := Vector2i.ZERO
+var prev := Vector2i(-99, -99)
+var speed := 1.6
+var state_t := 0.0
+var threat := Vector3.ZERO
+var shoot_cd := 1.0
+var cash := 0
+var stuck_t := 0.0
+
+
+func _ready() -> void:
+	add_to_group("npc")
+	add_to_group("damageable")
+	if is_cop:
+		add_to_group("cop")
+	collision_layer = Game.L_CHAR
+	collision_mask = Game.L_WORLD | Game.L_VEHICLE
+	floor_snap_length = 0.3
+	var cs := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.32
+	cap.height = 1.8
+	cs.shape = cap
+	cs.position.y = 0.9
+	add_child(cs)
+	model = Humanoid.new()
+	add_child(model)
+	if is_cop:
+		model.build(Color(0.18, 0.28, 0.55), Color(0.1, 0.12, 0.2), SKINS.pick_random(), HAIRS.pick_random(), Color(0.1, 0.12, 0.25))
+		health = 80.0
+		speed = 1.5
+	else:
+		model.build(SHIRTS.pick_random(), PANTS.pick_random(), SKINS.pick_random(), HAIRS.pick_random())
+		speed = randf_range(1.3, 1.9)
+		cash = randi_range(15, 140)
+	model.set_gun(is_cop)
+	cur = Game.city.nearest_corner(global_position)
+	_pick_next()
+
+
+func _pick_next() -> void:
+	var opts: Array = []
+	for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		var n: Vector2i = cur + d
+		if n.x < 0 or n.y < 0 or n.x >= Game.city.lattice_n() or n.y >= Game.city.lattice_n():
+			continue
+		if n == prev and randf() < 0.9:
+			continue
+		opts.append(n)
+	if opts.is_empty():
+		opts.append(prev)
+	var nxt: Vector2i = opts.pick_random()
+	prev = cur
+	cur = nxt
+	target = Game.city.corner_pos(cur) + Vector3(randf_range(-1, 1), 0, randf_range(-1, 1))
+
+
+func _physics_process(delta: float) -> void:
+	if dead:
+		return
+	state_t -= delta
+	shoot_cd -= delta
+	var move := Vector3.ZERO
+	var spd := speed
+	if is_cop and state != "chase" and Game.stars() > 0 and Game.player_alive():
+		if global_position.distance_to(Game.player_body().global_position) < 90.0:
+			state = "chase"
+	match state:
+		"walk":
+			var to := target - global_position
+			to.y = 0
+			if to.length() < 1.0:
+				_pick_next()
+			move = to.normalized()
+		"flee":
+			var away := global_position - threat
+			away.y = 0
+			move = away.normalized()
+			spd = 5.5
+			if state_t <= 0.0:
+				_resume_walk()
+		"handsup":
+			if state_t <= 0.0:
+				model.hands_up = false
+				if cash > 0:
+					Game.add_money(cash, "handed over")
+					cash = 0
+				state = "flee"
+				state_t = 8.0
+				threat = Game.player.global_position
+		"chase":
+			_chase(delta)
+			return
+	_move(move, spd, delta)
+
+
+func _move(move: Vector3, spd: float, delta: float) -> void:
+	velocity.x = move.x * spd
+	velocity.z = move.z * spd
+	if not is_on_floor():
+		velocity.y -= 20.0 * delta
+	else:
+		velocity.y = -0.5
+	move_and_slide()
+	if move.length() > 0.1:
+		model.rotation.y = lerp_angle(model.rotation.y, atan2(-move.x, -move.z), clampf(8.0 * delta, 0, 1))
+		# Walking into a wall for a while: pick somewhere else to go
+		if get_real_velocity().length() < spd * 0.3:
+			stuck_t += delta
+			if stuck_t > 1.5:
+				stuck_t = 0.0
+				if state == "walk":
+					var back := cur
+					cur = prev
+					prev = back
+					target = Game.city.corner_pos(cur)
+				elif state == "flee":
+					threat = global_position + Vector3(randf_range(-1, 1), 0, randf_range(-1, 1))
+		else:
+			stuck_t = 0.0
+	model.animate(Vector2(velocity.x, velocity.z).length(), delta)
+
+
+func _resume_walk() -> void:
+	state = "walk"
+	model.aiming = false
+	cur = Game.city.nearest_corner(global_position)
+	prev = Vector2i(-99, -99)
+	_pick_next()
+
+
+func _chase(delta: float) -> void:
+	if Game.stars() == 0 or not Game.player_alive():
+		_resume_walk()
+		return
+	var tgt := Game.player_body()
+	var aim_at := tgt.global_position + Vector3.UP * 1.0
+	var to := aim_at - global_position
+	to.y = 0
+	var d := to.length()
+	var move := Vector3.ZERO
+	if d > 10.0:
+		move = to.normalized()
+	model.aiming = d < 35.0
+	_move(move, 5.2, delta)
+	model.rotation.y = lerp_angle(model.rotation.y, atan2(-to.x, -to.z), 0.3)
+	if d < 35.0 and shoot_cd <= 0.0:
+		shoot_cd = randf_range(0.6, 1.2)
+		var muzzle := global_position + Vector3.UP * 1.45
+		var hit := Game.ray(muzzle, aim_at, [get_rid()])
+		if hit and (hit.collider == tgt or hit.collider == Game.player):
+			var miss := Vector3(randf_range(-1.5, 1.5), randf_range(-0.5, 1.5), randf_range(-1.5, 1.5))
+			if randf() < 0.3:
+				miss = Vector3.ZERO
+				tgt.take_damage(7.0, self, aim_at)
+			Game.tracer(muzzle, aim_at + miss, Color(1, 0.7, 0.4))
+
+
+func panic(from: Vector3) -> void:
+	if dead or is_cop or state == "handsup":
+		return
+	state = "flee"
+	threat = from
+	state_t = randf_range(6.0, 10.0)
+
+
+func rob(_robber: Node) -> void:
+	if dead or is_cop or state == "handsup":
+		return
+	state = "handsup"
+	state_t = 1.8
+	model.hands_up = true
+	model.rotation.y = atan2(-(Game.player.global_position - global_position).x, -(Game.player.global_position - global_position).z)
+	Game.crime(1.0, "Mugging")
+
+
+func calm_down() -> void:
+	if not dead:
+		_resume_walk()
+
+
+func take_damage(amount: float, src: Node, _pos = null) -> void:
+	if dead:
+		return
+	health -= amount
+	if src == Game.player or (src != null and src == Game.player.vehicle):
+		if is_cop and Game.stars() == 0:
+			Game.crime(1.0, "Assaulting an officer")
+	if health <= 0.0:
+		_die(src)
+	elif not is_cop:
+		panic(src.global_position if src is Node3D else global_position)
+
+
+func _die(src: Node) -> void:
+	dead = true
+	collision_layer = 0
+	model.hands_up = false
+	model.aiming = false
+	remove_from_group("damageable")
+	var tw := create_tween()
+	tw.tween_property(model, "rotation:x", PI / 2, 0.35)
+	tw.parallel().tween_property(model, "position:y", 0.15, 0.35)
+	if src == Game.player or (src != null and src == Game.player.vehicle):
+		Game.crime(1.5 if is_cop else 1.0, "Officer down!" if is_cop else "")
+	if cash > 0:
+		Game.spawn_cash(global_position, cash)
+		cash = 0
+	await get_tree().create_timer(30.0).timeout
+	queue_free()
