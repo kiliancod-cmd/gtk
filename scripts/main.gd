@@ -44,14 +44,14 @@ func _ready() -> void:
 	Game.hud = hud
 
 	# A car waiting right next to you (online: one for each player, in a row)
-	var base: Vector3 = city.corner_pos(Vector2i(9, 7)) + Vector3(-4.5, 0.3, 4)
+	var base: Vector3 = city.corner_pos(city.SPAWN) + Vector3(-4.5, 0.3, 4)
 	for i in (Net.MAX_PLAYERS if Net.active else 1):
-		var start_car := _spawn_car(base + Vector3(0, 0, 6.0 * i), "none", false, true, Car.SPORTS_COLORS[i * 2 % Car.SPORTS_COLORS.size()])
+		var start_car := _spawn_car(base + Vector3(-6.5 * i, 0, 0), "none", false, true, Car.SPORTS_COLORS[i * 2 % Car.SPORTS_COLORS.size()])
 		start_car.rotation.y = PI / 2
 		_net_register(start_car, "start%d" % i)
 	# A few more sports cars parked along the curbs around town
 	var k := 0
-	for spot in [Vector2i(2, 3), Vector2i(6, 1), Vector2i(5, 6)]:
+	for spot in [Vector2i(2, 3), Vector2i(9, 2), Vector2i(4, 9), Vector2i(10, 8), Vector2i(7, 11)]:
 		var p: Vector3 = city.intersection(spot) + Vector3(-4.5, 0.3, 12.0)
 		_net_register(_spawn_car(p, "none", false, true, Car.SPORTS_COLORS[(k * 3 + 1) % Car.SPORTS_COLORS.size()]), "park%d" % k)
 		k += 1
@@ -85,6 +85,7 @@ func _ready() -> void:
 
 
 func _net_register(v: Node3D, key: String) -> void:
+	v.set_meta("keep", true)     # placed cars and planes stay where they are
 	if Net.active:
 		Net.register(v, key)
 
@@ -238,7 +239,7 @@ func _maintain() -> void:
 		if v.has_method("is_plane"):
 			continue
 		var d: float = v.global_position.distance_to(pp)
-		if v == player.vehicle or v.net_key != "":
+		if v == player.vehicle or v.net_key != "" or v.has_meta("keep"):
 			continue
 		if d > 180.0 and (v.driver == "ai" or v.driver == "none" or v.wrecked):
 			v.queue_free()

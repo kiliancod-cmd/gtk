@@ -15,7 +15,7 @@ extends Node
 
 const PORT := 24565
 const MAX_PLAYERS := 4
-const VERSION := 1
+const VERSION := 2
 const SEND_RATE := 20.0
 const SLOT_COLORS := [Color(0.92, 0.32, 0.22), Color(0.2, 0.45, 0.95), Color(0.25, 0.75, 0.3), Color(0.95, 0.8, 0.15)]
 const SLOT_NAMES := ["red", "blue", "green", "yellow"]

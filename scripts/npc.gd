@@ -26,6 +26,8 @@ var shoot_cd := 1.0
 var cash := 0
 var stuck_t := 0.0
 var role := "ped"     # ped | clerk
+var shape: CollisionShape3D
+var pool: MeshInstance3D
 
 
 func _ready() -> void:
@@ -36,13 +38,13 @@ func _ready() -> void:
 	collision_layer = Game.L_CHAR
 	collision_mask = Game.L_WORLD | Game.L_VEHICLE
 	floor_snap_length = 0.3
-	var cs := CollisionShape3D.new()
+	shape = CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
 	cap.radius = 0.32
 	cap.height = 1.8
-	cs.shape = cap
-	cs.position.y = 0.9
-	add_child(cs)
+	shape.shape = cap
+	shape.position.y = 0.9
+	add_child(shape)
 	model = Humanoid.new()
 	add_child(model)
 	if is_cop:
@@ -237,28 +239,43 @@ func calm_down() -> void:
 	_resume_walk()
 
 
-func take_damage(amount: float, src: Node, _pos = null) -> void:
+func take_damage(amount: float, src: Node, pos = null) -> void:
 	if dead:
+		_hit_corpse(amount, src, pos)
 		return
+	if pos is Vector3 and amount < 60.0:
+		model.splatter(pos, Vector3.ZERO, 2)
 	health -= amount
 	if src == Game.player or (src != null and src == Game.player.vehicle):
 		if is_cop and Game.stars() == 0:
 			Game.crime(1.0, "Assaulting an officer")
 	if health <= 0.0:
 		_die(src)
+		_gore(amount, src, pos)
 	elif not is_cop:
 		panic(src.global_position if src is Node3D else global_position)
 
 
 func _die(src: Node) -> void:
 	dead = true
-	collision_layer = 0
 	model.hands_up = false
 	model.aiming = false
-	remove_from_group("damageable")
+	# The body can still be shot (and pulled apart), but nobody bumps into it
+	collision_layer = Game.L_CORPSE
+	collision_mask = 0
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.6, 0.4, 1.9)
+	shape.shape = box
+	shape.rotation.y = model.rotation.y
+	shape.position = Vector3(0, 0.3, 0.9).rotated(Vector3.UP, model.rotation.y)
 	var tw := create_tween()
 	tw.tween_property(model, "rotation:x", PI / 2, 0.35)
 	tw.parallel().tween_property(model, "position:y", 0.15, 0.35)
+	# Blood pool spreading under the body
+	pool = Game.box(Vector3(1.6, 0.02, 2.2), shape.position * Vector3(1, 0, 1) + Vector3(0, 0.04, 0), Humanoid.BLOOD.darkened(0.25), self)
+	pool.rotation.y = model.rotation.y
+	pool.scale = Vector3(0.15, 1, 0.15)
+	create_tween().tween_property(pool, "scale", Vector3.ONE, 4.0).set_ease(Tween.EASE_OUT)
 	if src == Game.player or (src != null and src == Game.player.vehicle):
 		Game.crime(1.5 if is_cop else 1.0, "Officer down!" if is_cop else "")
 	if cash > 0:
@@ -266,3 +283,42 @@ func _die(src: Node) -> void:
 		cash = 0
 	await get_tree().create_timer(30.0).timeout
 	queue_free()
+
+
+## What comes off when someone dies, depending on what killed them.
+func _gore(amount: float, src: Node, pos) -> void:
+	var from := global_position
+	if pos is Vector3:
+		from = pos
+	elif src is Node3D:
+		from = src.global_position
+	var away := global_position + Vector3.UP - from
+	away = away.normalized() if away.length() > 0.1 else Vector3.UP
+	if amount >= 60.0:
+		# Explosion or a fast car: several parts fly off
+		var n := clampi(int(amount / 45.0), 1, 4)
+		var opts: Array = model.attached()
+		opts.shuffle()
+		for i in mini(n, opts.size()):
+			model.detach(opts[i], away * randf_range(6.0, 11.0) + Vector3.UP * 4.0)
+	elif pos is Vector3:
+		# A bullet: the part it hit may come off
+		var part: String = model.part_at(pos)
+		if part == "head" and randf() < 0.85:
+			model.detach(part, away * 5.0 + Vector3.UP * 3.0)
+		elif part != "" and randf() < 0.5:
+			model.detach(part, away * 4.0)
+
+
+## Shooting or blowing up a body pulls it apart further.
+func _hit_corpse(amount: float, src: Node, pos) -> void:
+	if amount >= 60.0:
+		_gore(amount, src, pos)
+		return
+	if pos is Vector3:
+		var part: String = model.part_at(pos)
+		var away: Vector3 = (pos - (src.global_position if src is Node3D else pos + Vector3.UP)).normalized()
+		if part != "":
+			model.detach(part, away * 4.0 + Vector3.UP * 2.0)
+		else:
+			model.splatter(pos, away, 3)

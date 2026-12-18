@@ -111,7 +111,7 @@ func _player_name() -> String:
 func _solo() -> void:
 	_save_settings()
 	Net.leave()
-	get_tree().change_scene_to_file("res://main.tscn")
+	_play()
 
 
 func _host() -> void:
@@ -120,7 +120,7 @@ func _host() -> void:
 	if err != "":
 		status_l.text = err
 		return
-	get_tree().change_scene_to_file("res://main.tscn")
+	_play()
 
 
 func _join() -> void:
@@ -160,6 +160,15 @@ func _on_status(text: String) -> void:
 
 func _on_joined() -> void:
 	_waiting = 0.0
+	_play()
+
+
+## Show a message while the city is built (that takes a few seconds).
+func _play() -> void:
+	_lock(true)
+	status_l.text = "Building the city ..."
+	await get_tree().process_frame
+	await get_tree().process_frame
 	get_tree().change_scene_to_file("res://main.tscn")
 
 

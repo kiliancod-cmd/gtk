@@ -43,8 +43,10 @@ What is shared: every player (in their own colour, with a name tag and a marker 
 
 ## What's in it
 
+- **The city:** 12 by 12 blocks. Glass and office towers downtown (some step back as they rise, with spires, machine rooms and water tanks on the roofs), offices around them, houses with stepped roofs and lawns on the edges, and warehouses with chimneys in the south-east corner. Streets have lamps, traffic lights, crosswalks, benches, bins, hydrants and trees; there are parks with ponds and flower beds, and plazas with fountains.
 - **Destructible city:** every building is made of half-metre voxels. Bullets chip small bites out of them, rockets blast holes, and fast cars smash through walls. Cut through a building's base and everything above breaks off and falls.
 - **Traffic and pedestrians:** cars follow the road grid and stop for obstacles. People walk the sidewalks and run from gunfire.
+- **Dismemberment:** a bullet can take off the head, arm or leg it hits; explosions and fast cars tear several parts off. Parts tumble away with a spray of blood, and bodies leave a spreading pool. Shooting a body keeps pulling it apart.
 - **Crime:** carjack drivers (F next to a car), mug people (E with a gun out), and hold up shops: walk inside, point your gun at the clerk behind the counter and keep it there. They put their hands up and throw bundles of cash at you. Look away for too long and they duck behind the counter. About half the time the clerk hits the alarm, which brings more heat. Shops pay more than people; the jewelry store and the bank pay the most.
 - **Cars:** regular cars, police cars, and fast sports cars (one is parked next to you at the start, a few more around town, and some drive in traffic).
 - **Sound:** all sound effects are generated in code when the game starts (footsteps, gunshots, explosions, engines that rev with speed, tire screeches, crashes, police sirens, plane propellers, shop alarms, cash pickups). No audio files needed.
@@ -58,7 +60,8 @@ What is shared: every player (in their own colour, with a name tag and a marker 
 main.tscn             entry scene (everything is built in code)
 scripts/game.gd       global state: money, wanted level, explosions, effects
 scripts/main.gd       world setup, spawning traffic/people/police
-scripts/city.gd       city generator (roads, blocks, shops, airfield)
+scripts/city.gd       city generator (districts, buildings, shops, parks, street decor, airfield)
+scripts/humanoid.gd   blocky people, their walk cycle, and knocking off limbs
 scripts/voxel_building.gd  destructible voxel buildings
 scripts/falling_chunk.gd   building pieces that break off and fall
 scripts/player.gd     on-foot player, weapons, robbing

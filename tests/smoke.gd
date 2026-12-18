@@ -62,11 +62,12 @@ func _ready() -> void:
 	p.health = 100
 
 	# Drive a car
+	# (the one furthest from the collapsed tower, so nothing falls on it)
 	var car = null
 	for v in get_tree().get_nodes_in_group("vehicle"):
-		if not v.has_method("is_plane") and not v.wrecked and v.sports:
-			car = v
-			break
+		if not v.has_method("is_plane") and not v.wrecked and v.sports and v.driver == "none":
+			if car == null or v.global_position.distance_to(tallest.global_position) > car.global_position.distance_to(tallest.global_position):
+				car = v
 	p.global_position = car.global_position + Vector3(2.5, 0.2, 0)
 	await _wait(0.2)
 	p._try_enter()
@@ -75,7 +76,7 @@ func _ready() -> void:
 	Input.action_press("left")
 	await _wait(3.0)
 	await _shot("04_driving")
-	print("[test] ", car.kind_name(), " speed=", car.speed, " pos=", car.global_position, " engine playing=", car.engine.playing, " paused=", car.engine.stream_paused)
+	print("[test] ", car.kind_name(), " driver=", car.driver, " player dead=", p.dead, " wrecked=", car.wrecked, " speed=", car.speed, " pos=", car.global_position, " engine playing=", car.engine.playing, " paused=", car.engine.stream_paused)
 	Input.action_release("left")
 	Input.action_release("forward")
 	p.exit_vehicle()
@@ -103,7 +104,7 @@ func _ready() -> void:
 	# Rob a person
 	var npc = null
 	for n in get_tree().get_nodes_in_group("npc"):
-		if not n.dead and not n.is_cop:
+		if not n.dead and not n.is_cop and n.role == "ped":
 			npc = n
 			break
 	npc.rob(p)

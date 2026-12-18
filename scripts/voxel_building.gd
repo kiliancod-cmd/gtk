@@ -23,6 +23,16 @@ const TRIM := 6
 const INSIDE := 7
 const AUTO := 9
 
+# Facade styles
+const S_CLASSIC := 0     # pairs of windows on every floor
+const S_RIBBON := 1      # long bands of glass
+const S_NARROW := 2      # tall narrow windows
+const S_CURTAIN := 3     # glass tower with mullions
+const S_PLAIN := 4       # no windows (tanks, sheds, chimneys)
+const S_HOUSE := 5       # small windows, trimmed corners
+const S_ROOFING := 6     # all roof colour (stepped roofs)
+const S_WAREHOUSE := 7   # roll-up doors, a row of high windows
+
 # Per face: normal, corner offset, edge u, edge v (u x v = -normal, Godot's clockwise front faces), shade
 const FACES := [
 	[Vector3i(1, 0, 0), Vector3(1, 0, 0), Vector3(0, 0, 1), Vector3(0, 1, 0), 0.86],
@@ -43,6 +53,12 @@ static var _budget_frame := -1
 static var _budget_used := 0
 
 var index := -1           # position in city.buildings (the same on every computer)
+var style := S_CLASSIC
+var riders: Array = []    # smaller buildings standing on this one's roof
+var fallen := false
+var _rows := {}           # facade colours of a whole row, per face and floor line
+var _rects := {}          # merged rectangles of wall pieces that repeat up the building
+var paint_top := -1       # highest voxel row with a hand-painted colour (shop windows)
 var sx := 2
 var sy := 2
 var sz := 2
@@ -74,7 +90,8 @@ var _ix := PackedInt32Array()
 var _f := PackedVector3Array()
 
 
-func setup(size: Vector3i, wall: Color, glass: Color, roof: Color) -> void:
+func setup(size: Vector3i, wall: Color, glass: Color, roof: Color, facade := S_CLASSIC) -> void:
+	style = facade
 	size_m = Vector3(size)
 	sx = size.x * 2
 	sy = size.y * 2
@@ -134,20 +151,61 @@ func color_index(x: int, y: int, z: int) -> int:
 	var v: int = data[_i(x, y, z)]
 	if v != AUTO:
 		return v
-	if y == sy - 1:
+	return _auto_color(x, y, z)
+
+
+## The colour a voxel has by default, from the building's facade style.
+func _auto_color(x: int, y: int, z: int) -> int:
+	if style == S_ROOFING:
 		return ROOF
 	var ex := x == 0 or x == sx - 1
 	var ez := z == 0 or z == sz - 1
+	if y == sy - 1:
+		# A parapet around the roof
+		return TRIM if (ex or ez) and style != S_PLAIN else ROOF
 	if not (ex or ez):
 		return CORE
 	var fy := y % 8
-	if fy == 0 and y > 0:
-		return TRIM
-	if ex and ez:
-		return WALL
-	var h := (z if ex else x) % 6
-	if (h == 2 or h == 3) and fy >= 3 and fy <= 6:
-		return GLASS
+	var h := z if ex else x
+	var corner := ex and ez
+	match style:
+		S_RIBBON:
+			if fy == 0 and y > 0:
+				return TRIM
+			if not corner and fy >= 3 and fy <= 6 and h % 12 != 0:
+				return GLASS
+		S_NARROW:
+			if fy == 0 and y > 0:
+				return TRIM
+			if not corner and h % 4 == 2 and fy >= 2 and fy <= 6:
+				return GLASS
+		S_CURTAIN:
+			if corner or h % 8 == 0:
+				return TRIM
+			return WALL if fy == 0 else GLASS
+		S_PLAIN:
+			pass
+		S_HOUSE:
+			if corner or (fy == 0 and y > 0):
+				return TRIM
+			var hh := h % 7
+			if (hh == 3 or hh == 4) and fy >= 3 and fy <= 5:
+				return GLASS
+		S_WAREHOUSE:
+			if y >= sy - 3:
+				return TRIM
+			if z == 0 and not ex and h % 16 >= 4 and h % 16 < 11 and y < 9:
+				return CORE
+			if y >= 13 and y <= 14 and h % 6 < 3 and not corner:
+				return GLASS
+		_:
+			if fy == 0 and y > 0:
+				return TRIM
+			if corner:
+				return WALL
+			var h6 := h % 6
+			if (h6 == 2 or h6 == 3) and fy >= 3 and fy <= 6:
+				return GLASS
 	return WALL
 
 
@@ -175,6 +233,7 @@ func _remove(x: int, y: int, z: int) -> void:
 
 func _paint(x: int, y: int, z: int, v: int) -> void:
 	if solid(x, y, z):
+		paint_top = maxi(paint_top, y)
 		data[_i(x, y, z)] = v
 		dirty[_chunk_of(x, y, z)] = true
 
@@ -186,25 +245,44 @@ func storefront(x0: int, x1: int, y0: int, y1: int) -> void:
 	for y in range(y0, y1 + 1):
 		for x in range(maxi(x0, 1), mini(x1, sx - 2) + 1):
 			_paint(x, y, 0, SHOP)
-	_flush()
+	# (meshed together with the room, see carve_room)
 
 
 ## Hollow out a ground-floor room (inclusive voxel ranges) with a door in the z = 0 wall.
 func carve_room(x0: int, x1: int, z0: int, z1: int, h: int, dx0: int, dx1: int, dh: int) -> void:
-	for y in range(0, h + 1):
-		for z in range(z0 - 1, z1 + 2):
-			for x in range(x0 - 1, x1 + 2):
-				if not solid(x, y, z):
+	# Done in bulk (this runs for every shop while the city is built)
+	var ya := 0
+	var yb := mini(h, sy - 1)
+	var za := maxi(z0 - 1, 0)
+	var zb := mini(z1 + 1, sz - 1)
+	var xa := maxi(x0 - 1, 0)
+	var xb := mini(x1 + 1, sx - 1)
+	for y in range(ya, yb + 1):
+		for z in range(za, zb + 1):
+			var row := sx * (z + sz * y)
+			for x in range(xa, xb + 1):
+				var i := row + x
+				if data[i] == EMPTY:
 					continue
-				var inside := x >= x0 and x <= x1 and z >= z0 and z <= z1 and y < h
-				var shell := x == 0 or z == 0 or x == sx - 1 or z == sz - 1 or y == sy - 1
-				if inside:
-					_remove(x, y, z)
-				elif not shell:
-					_paint(x, y, z, INSIDE)
-	for y in range(0, dh):
-		for x in range(dx0, dx1 + 1):
-			_remove(x, y, 0)
+				if x >= x0 and x <= x1 and z >= z0 and z <= z1 and y < h:
+					data[i] = EMPTY
+					ccount[(x >> 1) + cw * ((z >> 1) + cd * (y >> 1))] -= 1
+				elif not (x == 0 or z == 0 or x == sx - 1 or z == sz - 1 or y == sy - 1):
+					data[i] = INSIDE
+	for y in range(0, mini(dh, sy)):
+		for x in range(maxi(dx0, 0), mini(dx1, sx - 1) + 1):
+			var i := _i(x, y, 0)
+			if data[i] != EMPTY:
+				data[i] = EMPTY
+				ccount[(x >> 1) + cw * (cd * (y >> 1))] -= 1
+	paint_top = maxi(paint_top, yb)
+	# Every chunk that can see the room
+	for cy in range(maxi(ya - 1, 0) / CH, mini(yb + 1, sy - 1) / CH + 1):
+		for cz in range(maxi(za - 1, 0) / CH, mini(zb + 1, sz - 1) / CH + 1):
+			for cx in range(maxi(xa - 1, 0) / CH, mini(xb + 1, sx - 1) / CH + 1):
+				var c := cx + ncx * (cz + ncz * cy)
+				touched[c] = 1
+				dirty[c] = true
 	cell_emptied = false   # a room never disconnects anything
 	emptied_cells.clear()
 	_flush()
@@ -282,19 +360,17 @@ func _rebuild_chunk(ci: int) -> void:
 					if not nz: _quad(x, y, z, 5, c, 1, true)
 	else:
 		# Untouched: still a solid box, so only the outside of the building shows.
-		# Neighbouring cells of the same colour along a row become one long quad.
-		for y in range(y0, y1):
-			if x0 == 0:
-				_run_z(0, y, z0, z1, 1)
-			if x1 == sx:
-				_run_z(sx - 1, y, z0, z1, 0)
-			if z0 == 0:
-				_run_x(y, 0, x0, x1, 5)
-			if z1 == sz:
-				_run_x(y, sz - 1, x0, x1, 4)
+		# Patches of the same colour become one rectangle.
+		if x0 == 0:
+			_face_rects(1, 0, z0, z1, y0, y1)
+		if x1 == sx:
+			_face_rects(0, sx - 1, z0, z1, y0, y1)
+		if z0 == 0:
+			_face_rects(5, 0, x0, x1, y0, y1)
+		if z1 == sz:
+			_face_rects(4, sz - 1, x0, x1, y0, y1)
 		if y1 == sy:
-			for z in range(z0, z1):
-				_run_x(sy - 1, z, x0, x1, 2)
+			_face_rects(2, sy - 1, x0, x1, z0, z1)
 	var mi: MeshInstance3D = meshes[ci]
 	var cs: CollisionShape3D = shapes[ci]
 	if _v.is_empty():
@@ -322,31 +398,95 @@ func _rebuild_chunk(ci: int) -> void:
 		cs.position = Vector3(x0 + x1, y0 + y1, z0 + z1) * VS * 0.5
 
 
-func _run_z(x: int, y: int, za: int, zb: int, f: int) -> void:
-	var z := za
-	while z < zb:
-		var c := color_index(x, y, z)
-		var e := z + 1
-		while e < zb and color_index(x, y, e) == c:
-			e += 1
-		_quad(x, y, z, f, c, e - z, false)
-		z = e
+## One outside face of an untouched chunk, merged greedily into rectangles.
+## a runs along the face's row axis (z for X faces, x otherwise), b along the
+## other one (y, or z on the roof). fixed is the face's own coordinate.
+func _face_rects(f: int, fixed: int, a0: int, a1: int, b0: int, b1: int) -> void:
+	var na := a1 - a0
+	var nb := b1 - b0
+	# A wall piece made only of repeating rows looks like the ones above and below it
+	var key := -1
+	if f != 2 and style != S_WAREHOUSE and b0 > 0 and b0 > paint_top and b1 < sy and b0 % 8 == 0:
+		key = ((f * 4096 + a0) * 64 + na) * 64 + nb
+		if _rects.has(key):
+			for r in _rects[key]:
+				if f <= 1:
+					_quad(fixed, b0 + r[1], r[0], f, r[2], r[3], false, r[4])
+				else:
+					_quad(r[0], b0 + r[1], fixed, f, r[2], r[3], false, r[4])
+			return
+	var made: Array = []
+	var cols := PackedInt32Array()
+	cols.resize(na * nb)
+	if f == 2:
+		for j in nb:
+			for i in na:
+				cols[i + j * na] = color_index(a0 + i, fixed, b0 + j)
+	else:
+		# Walls: most rows repeat every floor, so a row's colours are worked out once
+		for j in nb:
+			var y := b0 + j
+			var row := _side_row(f, fixed, y)
+			for i in na:
+				var a := a0 + i
+				var d: int = data[fixed + sx * (a + sz * y)] if f <= 1 else data[a + sx * (fixed + sz * y)]
+				cols[i + j * na] = row[a] if d == AUTO else d
+	for j in nb:
+		var i := 0
+		while i < na:
+			var c := cols[i + j * na]
+			if c < 0:
+				i += 1
+				continue
+			var e := i + 1
+			while e < na and cols[e + j * na] == c:
+				e += 1
+			var h := 1
+			var ok := true
+			while ok and j + h < nb:
+				var row := (j + h) * na
+				for k in range(i, e):
+					if cols[k + row] != c:
+						ok = false
+						break
+				if ok:
+					h += 1
+			for jj in range(j, j + h):
+				for k in range(i, e):
+					cols[k + jj * na] = -1
+			var a := a0 + i
+			var b := b0 + j
+			if key >= 0:
+				made.append([a, j, c, e - i, h])
+			if f <= 1:
+				_quad(fixed, b, a, f, c, e - i, false, h)
+			elif f == 2:
+				_quad(a, fixed, b, f, c, e - i, false, h)
+			else:
+				_quad(a, b, fixed, f, c, e - i, false, h)
+			i = e
+	if key >= 0:
+		_rects[key] = made
 
 
-func _run_x(y: int, z: int, xa: int, xb: int, f: int) -> void:
-	var x := xa
-	while x < xb:
-		var c := color_index(x, y, z)
-		var e := x + 1
-		while e < xb and color_index(e, y, z) == c:
-			e += 1
-		_quad(x, y, z, f, c, e - x, false)
-		x = e
+func _side_row(f: int, fixed: int, y: int) -> PackedInt32Array:
+	var regular := y > 0 and y < sy - 1 and style != S_WAREHOUSE
+	var key := f * 100000 + (y % 8 if regular else 8 + y)
+	if _rows.has(key):
+		return _rows[key]
+	var w := sz if f <= 1 else sx
+	var row := PackedInt32Array()
+	row.resize(w)
+	for a in w:
+		row[a] = _auto_color(fixed, y, a) if f <= 1 else _auto_color(a, y, fixed)
+	if regular:
+		_rows[key] = row
+	return row
 
 
 ## One face of voxel (x, y, z) in colour slot c, stretched over n voxels along
 ## the row (z for X faces, x for the others).
-func _quad(x: int, y: int, z: int, f: int, c: int, n: int, with_faces: bool) -> void:
+func _quad(x: int, y: int, z: int, f: int, c: int, n: int, with_faces: bool, m := 1) -> void:
 	var fd: Array = FACES[f]
 	var col: Color = palette[c] * fd[4]
 	col.a = 1.0
@@ -355,8 +495,10 @@ func _quad(x: int, y: int, z: int, f: int, c: int, n: int, with_faces: bool) -> 
 	var v: Vector3 = fd[3] * VS
 	if f == 1 or f == 4:
 		v *= n
+		u *= m
 	else:
 		u *= n
+		v *= m
 	var s := _v.size()
 	var p1 := p + u
 	var p2 := p + u + v
@@ -518,6 +660,45 @@ func _collapse() -> void:
 				grounded[i] = 1
 		else:
 			_break_off(seen)
+	_check_riders()
+
+
+## Anything standing on the roof falls if nothing under it is left.
+func _check_riders() -> void:
+	if riders.is_empty():
+		return
+	var top := (chh - 1) * cw * cd
+	for r in riders:
+		if not is_instance_valid(r) or r.fallen:
+			continue
+		var x0 := clampi(floori(r.position.x - position.x), 0, cw - 1)
+		var z0 := clampi(floori(r.position.z - position.z), 0, cd - 1)
+		var x1 := clampi(ceili(r.position.x + r.size_m.x - position.x) - 1, 0, cw - 1)
+		var z1 := clampi(ceili(r.position.z + r.size_m.z - position.z) - 1, 0, cd - 1)
+		var held := false
+		for z in range(z0, z1 + 1):
+			for x in range(x0, x1 + 1):
+				if ccount[top + x + z * cw] > 0:
+					held = true
+					break
+			if held:
+				break
+		if not held:
+			r.fall_all()
+
+
+## The whole building breaks off (what it stood on is gone).
+func fall_all() -> void:
+	if fallen:
+		return
+	fallen = true
+	var cells := PackedInt32Array()
+	for i in ccount.size():
+		if ccount[i] > 0:
+			cells.append(i)
+	if not cells.is_empty():
+		_break_off(cells)
+	_check_riders()
 
 
 ## Move a set of coarse cells out of the building into a falling piece.

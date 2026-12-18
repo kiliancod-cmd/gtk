@@ -1,13 +1,27 @@
 extends Node3D
 ## A blocky person built from boxes, with a simple procedural walk cycle.
 ## Faces -Z. Feet at y = 0, about 1.8 m tall.
+## The head, arms and legs can be knocked off (see detach()).
+
+const BLOOD := Color(0.55, 0.02, 0.03)
+# Collision box of each loose part, in the part's own space: size, centre
+const PART_BOX := {
+	"head": [Vector3(0.34, 0.45, 0.34), Vector3(0, 0.22, 0)],
+	"arm_l": [Vector3(0.15, 0.6, 0.15), Vector3(0, -0.3, 0)],
+	"arm_r": [Vector3(0.15, 0.6, 0.15), Vector3(0, -0.3, 0)],
+	"leg_l": [Vector3(0.2, 0.9, 0.22), Vector3(0, -0.45, 0)],
+	"leg_r": [Vector3(0.2, 0.9, 0.22), Vector3(0, -0.45, 0)],
+}
 
 var body: Node3D
+var head: Node3D
 var arm_l: Node3D
 var arm_r: Node3D
 var leg_l: Node3D
 var leg_r: Node3D
 var gun: Node3D
+var parts := {}
+var gone := {}
 var t := 0.0
 signal step
 
@@ -21,13 +35,17 @@ func build(shirt: Color, pants: Color, skin: Color, hair: Color, hat := Color(0,
 	body.position.y = 0.9
 	add_child(body)
 	Game.box(Vector3(0.5, 0.6, 0.28), Vector3(0, 0.3, 0), shirt, body)
-	Game.box(Vector3(0.3, 0.3, 0.3), Vector3(0, 0.78, 0), skin, body)
-	Game.box(Vector3(0.32, 0.1, 0.32), Vector3(0, 0.95, 0.01), hair, body)
-	Game.box(Vector3(0.06, 0.05, 0.02), Vector3(-0.07, 0.8, -0.155), Color(0.1, 0.1, 0.1), body)
-	Game.box(Vector3(0.06, 0.05, 0.02), Vector3(0.07, 0.8, -0.155), Color(0.1, 0.1, 0.1), body)
+	# Head pivots at the neck
+	head = Node3D.new()
+	head.position.y = 0.6
+	body.add_child(head)
+	Game.box(Vector3(0.3, 0.3, 0.3), Vector3(0, 0.18, 0), skin, head)
+	Game.box(Vector3(0.32, 0.1, 0.32), Vector3(0, 0.35, 0.01), hair, head)
+	Game.box(Vector3(0.06, 0.05, 0.02), Vector3(-0.07, 0.2, -0.155), Color(0.1, 0.1, 0.1), head)
+	Game.box(Vector3(0.06, 0.05, 0.02), Vector3(0.07, 0.2, -0.155), Color(0.1, 0.1, 0.1), head)
 	if hat.a > 0.0:
-		Game.box(Vector3(0.34, 0.12, 0.34), Vector3(0, 1.0, 0), hat, body)
-		Game.box(Vector3(0.34, 0.04, 0.16), Vector3(0, 0.95, -0.22), hat, body)
+		Game.box(Vector3(0.34, 0.12, 0.34), Vector3(0, 0.4, 0), hat, head)
+		Game.box(Vector3(0.34, 0.04, 0.16), Vector3(0, 0.35, -0.22), hat, head)
 	arm_l = _limb(Vector3(-0.33, 1.45, 0), Vector3(0.15, 0.6, 0.15), shirt, skin)
 	arm_r = _limb(Vector3(0.33, 1.45, 0), Vector3(0.15, 0.6, 0.15), shirt, skin)
 	leg_l = _limb(Vector3(-0.13, 0.9, 0), Vector3(0.2, 0.9, 0.22), pants, Color(0.15, 0.12, 0.1))
@@ -37,6 +55,7 @@ func build(shirt: Color, pants: Color, skin: Color, hair: Color, hat := Color(0,
 	arm_r.add_child(gun)
 	Game.box(Vector3(0.08, 0.14, 0.32), Vector3(0, 0, -0.1), Color(0.12, 0.12, 0.13), gun)
 	gun.visible = false
+	parts = {"head": head, "arm_l": arm_l, "arm_r": arm_r, "leg_l": leg_l, "leg_r": leg_r}
 
 
 func _limb(pivot: Vector3, size: Vector3, c: Color, end_c: Color) -> Node3D:
@@ -72,3 +91,73 @@ func animate(speed: float, delta: float) -> void:
 	else:
 		arm_r.rotation = Vector3(s * 0.8, 0, 0)
 	body.position.y = 0.9 + absf(sin(t)) * amt * 0.05
+
+
+# ---------------------------------------------------------------- dismemberment
+
+## Which part a world-space point is on ("" for the torso).
+func part_at(world_pos: Vector3) -> String:
+	var l := to_local(world_pos)
+	if l.y > 1.5:
+		return "head"
+	if l.y > 0.9 and absf(l.x) > 0.25:
+		return "arm_l" if l.x < 0.0 else "arm_r"
+	if l.y <= 0.9:
+		return "leg_l" if l.x < 0.0 else "leg_r"
+	return ""
+
+
+func attached() -> Array:
+	var r: Array = []
+	for k in parts:
+		if not gone.has(k):
+			r.append(k)
+	return r
+
+
+## Knock a part off: it flies away as its own physics piece, with blood.
+func detach(part: String, push: Vector3) -> void:
+	if not parts.has(part) or gone.has(part):
+		return
+	gone[part] = true
+	var src: Node3D = parts[part]
+	var xf := src.global_transform
+	src.visible = false
+	var rb := RigidBody3D.new()
+	rb.collision_layer = Game.L_DEBRIS
+	rb.collision_mask = Game.L_WORLD
+	rb.mass = 4.0 if part.begins_with("leg") else 2.5
+	var piece := src.duplicate()
+	piece.visible = true
+	piece.transform = Transform3D.IDENTITY
+	rb.add_child(piece)
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = PART_BOX[part][0]
+	cs.shape = bs
+	cs.position = PART_BOX[part][1]
+	rb.add_child(cs)
+	# A bloody end where it came off
+	var cut_y: float = 0.0
+	Game.box(Vector3(bs.size.x * 1.02, 0.05, bs.size.z * 1.02), Vector3(0, cut_y, 0), BLOOD, rb)
+	Game.world.add_child(rb)
+	rb.global_transform = xf
+	rb.linear_velocity = push + Vector3(randf_range(-1.5, 1.5), randf_range(1.0, 3.0), randf_range(-1.5, 1.5))
+	rb.angular_velocity = Vector3(randf_range(-9, 9), randf_range(-9, 9), randf_range(-9, 9))
+	var timer := Timer.new()
+	timer.wait_time = 30.0
+	timer.one_shot = true
+	timer.autostart = true
+	timer.timeout.connect(rb.queue_free)
+	rb.add_child(timer)
+	# Stump on the body
+	var stump := Game.box(Vector3(bs.size.x * 1.05, 0.06, bs.size.z * 1.05), Vector3.ZERO, BLOOD, src.get_parent())
+	stump.position = src.position + Vector3(0, -0.02 if part != "head" else 0.02, 0)
+	splatter(xf.origin, push)
+
+
+## A spray of blood cubes and a red mist.
+func splatter(at: Vector3, push: Vector3, amount := 7) -> void:
+	for i in amount:
+		Game.debris(at, BLOOD.lightened(randf() * 0.15), push * 0.4 + Vector3(randf_range(-3, 3), randf_range(1, 5), randf_range(-3, 3)), randf_range(0.07, 0.14))
+	Game.puff(at, Color(0.6, 0.0, 0.0, 0.7), 0.35, 0.5)

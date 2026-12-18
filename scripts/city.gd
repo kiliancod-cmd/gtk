@@ -1,33 +1,43 @@
 extends Node3D
-## Generates the city: a grid of roads, blocks of voxel buildings, parks,
-## shops and an airfield to the east.
+## Generates the city: a grid of roads with downtown towers in the middle,
+## offices around them, houses on the edges and warehouses in the south-east,
+## plus parks, plazas, street furniture and an airfield to the east.
+## The same seed gives the same city on every computer (needed online).
 
 const VB = preload("res://scripts/voxel_building.gd")
 const Store = preload("res://scripts/store.gd")
 
 const B := 40.0          # distance between road centres
-const NB := 8            # blocks per side
+const NB := 12           # blocks per side
+const CITY := B * NB     # 480 m
 const ROAD_HALF := 6.0
 const LANE := 3.0
+const SPAWN := Vector2i(11, 11)   # sidewalk corner where players start
 
-const WALLS := [
-	Color(0.82, 0.78, 0.7), Color(0.72, 0.42, 0.33), Color(0.55, 0.6, 0.66),
-	Color(0.9, 0.86, 0.78), Color(0.62, 0.55, 0.48), Color(0.45, 0.5, 0.55),
-	Color(0.85, 0.7, 0.5), Color(0.7, 0.74, 0.7), Color(0.95, 0.93, 0.9),
-]
-const GLASS := [Color(0.25, 0.4, 0.55), Color(0.3, 0.5, 0.6), Color(0.2, 0.3, 0.4), Color(0.45, 0.6, 0.65)]
-const ROOFS := [Color(0.35, 0.35, 0.38), Color(0.5, 0.5, 0.5), Color(0.3, 0.33, 0.3)]
+const WALLS_DOWN := [Color(0.55, 0.6, 0.66), Color(0.45, 0.5, 0.55), Color(0.82, 0.8, 0.76), Color(0.35, 0.38, 0.42),
+	Color(0.7, 0.74, 0.78), Color(0.62, 0.58, 0.52)]
+const WALLS_MID := [Color(0.82, 0.78, 0.7), Color(0.72, 0.42, 0.33), Color(0.55, 0.6, 0.66), Color(0.9, 0.86, 0.78),
+	Color(0.62, 0.55, 0.48), Color(0.85, 0.7, 0.5), Color(0.7, 0.74, 0.7), Color(0.95, 0.93, 0.9)]
+const WALLS_RES := [Color(0.93, 0.75, 0.72), Color(0.75, 0.88, 0.78), Color(0.97, 0.9, 0.65), Color(0.72, 0.82, 0.93),
+	Color(0.68, 0.36, 0.28), Color(0.95, 0.92, 0.85), Color(0.85, 0.78, 0.92), Color(0.6, 0.45, 0.35)]
+const WALLS_IND := [Color(0.6, 0.62, 0.6), Color(0.7, 0.66, 0.58), Color(0.55, 0.42, 0.35), Color(0.5, 0.55, 0.6)]
+const GLASS := [Color(0.25, 0.4, 0.55), Color(0.3, 0.5, 0.6), Color(0.2, 0.3, 0.4), Color(0.45, 0.6, 0.65),
+	Color(0.3, 0.55, 0.5), Color(0.45, 0.38, 0.28)]
+const ROOFS := [Color(0.35, 0.35, 0.38), Color(0.5, 0.5, 0.5), Color(0.3, 0.33, 0.3), Color(0.55, 0.3, 0.25), Color(0.28, 0.3, 0.4)]
 const SHOPS := [
 	["Quik Mart", Vector2i(300, 800)], ["Corner Deli", Vector2i(200, 600)],
 	["Gold & Gems", Vector2i(1200, 3000)], ["Burger Barn", Vector2i(250, 700)],
 	["Liquor Lot", Vector2i(400, 1000)], ["Pawn Palace", Vector2i(600, 1500)],
 	["Gas & Go", Vector2i(300, 900)], ["Cubeburg Savings", Vector2i(2000, 5000)],
+	["Pizza Cube", Vector2i(250, 650)], ["Pharma+", Vector2i(400, 1100)],
 ]
+const FLOWERS := [Color(0.95, 0.3, 0.35), Color(1.0, 0.85, 0.2), Color(0.75, 0.4, 0.9), Color(1.0, 0.6, 0.8), Color(1, 1, 1)]
 
 var rng := RandomNumberGenerator.new()
 var buildings: Array = []
 var plane_spots: Array = []   # [position, yaw]
 var _shop_i := 0
+var _mm := {}                 # decoration boxes, merged into one MultiMesh per colour
 
 
 func generate(seed_value: int) -> void:
@@ -37,7 +47,9 @@ func generate(seed_value: int) -> void:
 		for bz in NB:
 			_block(bx, bz)
 	_markings()
+	_intersections()
 	_airfield()
+	_build_decor()
 
 
 # ---------------------------------------------------------------- layout helpers
@@ -74,6 +86,10 @@ func nearest_corner(pos: Vector3) -> Vector2i:
 	return r
 
 
+func lattice_n() -> int:
+	return NB * 2
+
+
 func destroy_sphere(pos: Vector3, r: float) -> int:
 	var total := 0
 	for b in buildings:
@@ -83,15 +99,36 @@ func destroy_sphere(pos: Vector3, r: float) -> int:
 			continue
 		if pos.z + r < b.aabb_min.z or pos.z - r > b.aabb_max.z:
 			continue
-		if pos.y - r > b.aabb_max.y:
+		if pos.y - r > b.aabb_max.y or pos.y + r < b.aabb_min.y:
 			continue
 		total += b.destroy_sphere(pos, r)
 	return total
 
 
+func _district(bx: int, bz: int) -> String:
+	if bx >= NB - 3 and bz >= NB - 5:
+		return "industrial"
+	var c := Vector2(bx + 0.5, bz + 0.5) * B
+	var d := c.distance_to(Vector2(CITY * 0.5, CITY * 0.5)) / (CITY * 0.5)
+	if d < 0.34:
+		return "downtown"
+	if d > 0.74:
+		return "residential"
+	return "midtown"
+
+
 # ---------------------------------------------------------------- pieces
 
-func _static_box(size: Vector3, pos: Vector3, c: Color) -> void:
+## A decoration box (no collision). Thousands of these become a few MultiMeshes.
+func _deco(size: Vector3, pos: Vector3, c: Color, glow := false, yaw := 0.0) -> void:
+	var key := "%s_%s" % [c.to_html(), glow]
+	if not _mm.has(key):
+		_mm[key] = {"color": c, "glow": glow, "xf": []}
+	var basis := Basis(Vector3.UP, yaw) * Basis.from_scale(size)
+	_mm[key].xf.append(Transform3D(basis, pos))
+
+
+func _collider(size: Vector3, pos: Vector3) -> void:
 	var sb := StaticBody3D.new()
 	sb.collision_layer = Game.L_WORLD
 	sb.collision_mask = 0
@@ -101,45 +138,85 @@ func _static_box(size: Vector3, pos: Vector3, c: Color) -> void:
 	bs.size = size
 	cs.shape = bs
 	sb.add_child(cs)
-	Game.box(size, Vector3.ZERO, c, sb)
 	add_child(sb)
 
 
+func _solid(size: Vector3, pos: Vector3, c: Color) -> void:
+	_collider(size, pos)
+	_deco(size, pos, c)
+
+
+func _build_decor() -> void:
+	var unit := BoxMesh.new()
+	for key in _mm:
+		var e: Dictionary = _mm[key]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = unit
+		mm.instance_count = e.xf.size()
+		for i in e.xf.size():
+			mm.set_instance_transform(i, e.xf[i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = Game.mat(e.color, e.glow)
+		add_child(mmi)
+	_mm.clear()
+
+
 func _ground() -> void:
+	var w := CITY + 250.0
+	var d := CITY + 100.0
+	var cx := (CITY + 150.0) * 0.5
+	var cz := CITY * 0.5
 	# One big asphalt slab under everything (city + airfield)
-	_static_box(Vector3(560, 1, 420), Vector3(230, -0.5, 160), Color(0.2, 0.2, 0.22))
+	_solid(Vector3(w, 1, d), Vector3(cx, -0.5, cz), Color(0.2, 0.2, 0.22))
 	# Low concrete walls around the edge so cars don't drive off the world
 	var c := Color(0.6, 0.6, 0.58)
-	_static_box(Vector3(560, 2, 1), Vector3(230, 1, -50), c)
-	_static_box(Vector3(560, 2, 1), Vector3(230, 1, 370), c)
-	_static_box(Vector3(1, 2, 420), Vector3(-50, 1, 160), c)
-	_static_box(Vector3(1, 2, 420), Vector3(510, 1, 160), c)
+	_solid(Vector3(w, 2, 1), Vector3(cx, 1, -50), c)
+	_solid(Vector3(w, 2, 1), Vector3(cx, 1, CITY + 50), c)
+	_solid(Vector3(1, 2, d), Vector3(-50, 1, cz), c)
+	_solid(Vector3(1, 2, d), Vector3(CITY + 200, 1, cz), c)
 	# Grass outside the road grid
 	var g := Color(0.33, 0.55, 0.3)
-	Game.box(Vector3(560, 0.02, 44), Vector3(230, 0.01, -28), g, self)
-	Game.box(Vector3(560, 0.02, 44), Vector3(230, 0.01, 348), g, self)
-	Game.box(Vector3(44, 0.02, 332), Vector3(-28, 0.01, 160), g, self)
+	_deco(Vector3(CITY + 56, 0.02, 44), Vector3(CITY * 0.5 - 22, 0.01, -28), g)
+	_deco(Vector3(CITY + 56, 0.02, 44), Vector3(CITY * 0.5 - 22, 0.01, CITY + 28), g)
+	_deco(Vector3(44, 0.02, CITY - 12), Vector3(-28, 0.01, CITY * 0.5), g)
 
+
+# ---------------------------------------------------------------- blocks
 
 func _block(bx: int, bz: int) -> void:
 	var x0 := bx * B + ROAD_HALF
 	var z0 := bz * B + ROAD_HALF
 	var w := B - ROAD_HALF * 2.0   # 28
 	var center := Vector3(x0 + w * 0.5, 0, z0 + w * 0.5)
-	var dist := Vector2(center.x, center.z).distance_to(Vector2(NB * B * 0.5, NB * B * 0.5)) / (NB * B * 0.6)
-	var park := rng.randf() < 0.12 and not (bx == 4 and bz == 4)
-	Game.box(Vector3(w, 0.05, w), center + Vector3(0, 0.025, 0), Color(0.62, 0.62, 0.6), self)
-	if park:
-		Game.box(Vector3(w - 6, 0.08, w - 6), center + Vector3(0, 0.04, 0), Color(0.35, 0.6, 0.3), self)
-		for i in 7:
-			_tree(center + Vector3(rng.randf_range(-9, 9), 0, rng.randf_range(-9, 9)))
+	var district := _district(bx, bz)
+	var keep := bx == NB / 2 and bz == NB / 2
+	_deco(Vector3(w, 0.05, w), center + Vector3(0, 0.025, 0), Color(0.62, 0.62, 0.6))
+	_street_furniture(x0, z0, w, district)
+	var r := rng.randf()
+	if not keep and district != "industrial" and r < 0.08:
+		_park(center, w)
+		return
+	if not keep and (district == "downtown" or district == "midtown") and r < 0.13:
+		_plaza(center, w)
 		return
 	# Lot area inside the sidewalk ring
 	var lx := int(x0 + 3)
 	var lz := int(z0 + 3)
 	var lw := 22
 	var lots: Array = []
-	var layout := rng.randi_range(0, 2)
+	var pick := rng.randf()
+	var layout := 0
+	match district:
+		"downtown":
+			layout = 0 if pick < 0.55 else (1 if pick < 0.9 else 2)
+		"residential":
+			layout = 2 if pick < 0.65 else 1
+		"industrial":
+			layout = 0 if pick < 0.6 else 1
+		_:
+			layout = 0 if pick < 0.3 else (1 if pick < 0.7 else 2)
 	if layout == 0:
 		lots.append(Rect2i(lx, lz, lw, lw))
 	elif layout == 1:
@@ -150,22 +227,140 @@ func _block(bx: int, bz: int) -> void:
 		lots.append(Rect2i(lx + 12, lz, 10, 10))
 		lots.append(Rect2i(lx, lz + 12, 10, 10))
 		lots.append(Rect2i(lx + 12, lz + 12, 10, 10))
-	var tall := lerpf(46.0, 10.0, clampf(dist, 0.0, 1.0))
-	var shop_done := false
+	if district == "residential":
+		# Lawns around the houses
+		_deco(Vector3(lw, 0.07, lw), Vector3(lx + lw * 0.5, 0.035, lz + lw * 0.5), Color(0.38, 0.6, 0.32))
+	var dist := Vector2(center.x, center.z).distance_to(Vector2(CITY * 0.5, CITY * 0.5)) / (CITY * 0.5)
+	var shop_done := district == "industrial"
 	for lot in lots:
-		var sxz := Vector2i(lot.size.x - rng.randi_range(0, 2), lot.size.y - rng.randi_range(0, 2))
-		var h := maxi(6, int(tall * rng.randf_range(0.5, 1.15)))
-		var b := VB.new()
-		b.position = Vector3(lot.position.x, 0, lot.position.y)
-		add_child(b)
-		b.setup(Vector3i(sxz.x, h, sxz.y), WALLS[rng.randi() % WALLS.size()],
-			GLASS[rng.randi() % GLASS.size()], ROOFS[rng.randi() % ROOFS.size()])
-		b.index = buildings.size()
-		buildings.append(b)
+		var b := _lot_building(lot, district, dist)
 		# Buildings on the north edge of the block can hold a shop facing the street
-		if not shop_done and lot.position.y == lz and rng.randf() < 0.55:
+		if not shop_done and lot.position.y == lz and b.size_m.y >= 6 and rng.randf() < 0.5:
 			shop_done = true
-			_shop(b, sxz)
+			_shop(b, Vector2i(int(b.size_m.x), int(b.size_m.z)))
+
+
+func _new_building(pos: Vector3, size: Vector3i, wall: Color, glass: Color, roof: Color, facade: int) -> Node3D:
+	var b := VB.new()
+	b.position = pos
+	add_child(b)
+	b.setup(size, wall, glass, roof, facade)
+	b.index = buildings.size()
+	buildings.append(b)
+	return b
+
+
+## Something standing on b's roof, at (ox, oz) metres from its corner.
+func _rider(b: Node3D, ox: int, oz: int, size: Vector3i, wall: Color, glass: Color, roof: Color, facade: int) -> Node3D:
+	var r := _new_building(b.position + Vector3(ox, b.size_m.y, oz), size, wall, glass, roof, facade)
+	b.riders.append(r)
+	return r
+
+
+func _lot_building(lot: Rect2i, district: String, dist: float) -> Node3D:
+	var shrink := 2 if district == "residential" else 1
+	var sxz := Vector2i(lot.size.x - rng.randi_range(0, shrink), lot.size.y - rng.randi_range(0, shrink))
+	var pos := Vector3(lot.position.x, 0, lot.position.y)
+	var glass: Color = GLASS[rng.randi() % GLASS.size()]
+	var roof: Color = ROOFS[rng.randi() % ROOFS.size()]
+	var b: Node3D
+	match district:
+		"downtown":
+			var h := maxi(26, int(lerpf(82.0, 42.0, dist / 0.34) * rng.randf_range(0.6, 1.1)))
+			var wall: Color = WALLS_DOWN[rng.randi() % WALLS_DOWN.size()]
+			var facade: int = [VB.S_CURTAIN, VB.S_CURTAIN, VB.S_RIBBON, VB.S_CLASSIC, VB.S_NARROW][rng.randi() % 5]
+			b = _tower(pos, sxz, h, wall, glass, roof, facade)
+		"midtown":
+			var h := maxi(10, int(lerpf(40.0, 14.0, (dist - 0.34) / 0.4) * rng.randf_range(0.6, 1.15)))
+			var wall: Color = WALLS_MID[rng.randi() % WALLS_MID.size()]
+			var facade: int = [VB.S_CLASSIC, VB.S_CLASSIC, VB.S_RIBBON, VB.S_NARROW, VB.S_CURTAIN][rng.randi() % 5]
+			b = _tower(pos, sxz, h, wall, glass, roof, facade)
+		"residential":
+			var h := rng.randi_range(6, 13)
+			var wall: Color = WALLS_RES[rng.randi() % WALLS_RES.size()]
+			var facade: int = [VB.S_HOUSE, VB.S_HOUSE, VB.S_NARROW, VB.S_CLASSIC][rng.randi() % 4]
+			b = _new_building(pos, Vector3i(sxz.x, h, sxz.y), wall, glass, roof, facade)
+			if sxz.y >= 6 and rng.randf() < 0.55:
+				_stepped_roof(b, roof)
+			elif rng.randf() < 0.3:
+				_rider(b, 1, 1, Vector3i(2, 1, 2), Color(0.8, 0.8, 0.8), glass, roof, VB.S_PLAIN)
+		_:
+			var h := rng.randi_range(8, 12)
+			var wall: Color = WALLS_IND[rng.randi() % WALLS_IND.size()]
+			b = _new_building(pos, Vector3i(sxz.x, h, sxz.y), wall, glass, Color(0.4, 0.42, 0.42), VB.S_WAREHOUSE)
+			if rng.randf() < 0.45:
+				var ch := rng.randi_range(10, 18)
+				_rider(b, sxz.x - 3, sxz.y - 3, Vector3i(2, ch, 2), Color(0.55, 0.3, 0.24), glass, Color(0.15, 0.15, 0.15), VB.S_PLAIN)
+			for i in rng.randi_range(1, 3):
+				_rider(b, rng.randi_range(1, maxi(1, sxz.x - 4)), rng.randi_range(1, maxi(1, sxz.y / 2 - 2)),
+					Vector3i(2, 1, 2), Color(0.7, 0.72, 0.72), glass, roof, VB.S_PLAIN)
+	return b
+
+
+## An office building or tower, sometimes stepping back as it rises, with things on the roof.
+func _tower(pos: Vector3, sxz: Vector2i, h: int, wall: Color, glass: Color, roof: Color, facade: int) -> Node3D:
+	var tiers: Array = []
+	if h >= 30 and mini(sxz.x, sxz.y) >= 14 and rng.randf() < 0.6:
+		var hb := int(h * rng.randf_range(0.45, 0.65))
+		tiers.append([0, hb])
+		var rest := h - hb
+		var inset := rng.randi_range(2, 3)
+		if rest > 22 and mini(sxz.x, sxz.y) - inset * 2 >= 12 and rng.randf() < 0.5:
+			var h2 := int(rest * 0.6)
+			tiers.append([inset, h2])
+			tiers.append([inset + rng.randi_range(2, 3), rest - h2])
+		else:
+			tiers.append([inset, rest])
+	else:
+		tiers.append([0, h])
+	var base: Node3D = null
+	var top: Node3D = null
+	var total_in := 0
+	for t in tiers:
+		var size := Vector3i(sxz.x - t[0] * 2, t[1], sxz.y - t[0] * 2)
+		if top == null:
+			top = _new_building(pos, size, wall, glass, roof, facade)
+			base = top
+		else:
+			var step: int = t[0] - total_in
+			top = _rider(top, step, step, size, wall, glass, roof, facade)
+		total_in = t[0]
+	_roof_details(top, wall, glass, roof, h)
+	return base
+
+
+func _roof_details(b: Node3D, wall: Color, glass: Color, roof: Color, h: int) -> void:
+	var w := int(b.size_m.x)
+	var d := int(b.size_m.z)
+	if w < 6 or d < 6:
+		return
+	var r := rng.randf()
+	if h >= 45 and r < 0.45:
+		# A spire
+		_rider(b, w / 2 - 1, d / 2 - 1, Vector3i(2, rng.randi_range(6, 14), 2), Color(0.85, 0.86, 0.88), glass, Color(0.9, 0.2, 0.2), VB.S_PLAIN)
+	elif r < 0.75:
+		# Machine room
+		var mw := maxi(3, int(w * rng.randf_range(0.3, 0.5)))
+		var md := maxi(3, int(d * rng.randf_range(0.3, 0.5)))
+		_rider(b, rng.randi_range(1, w - mw - 1), rng.randi_range(1, d - md - 1), Vector3i(mw, rng.randi_range(2, 4), md),
+			wall.darkened(0.15), glass, roof, VB.S_PLAIN)
+	if h < 40 and rng.randf() < 0.4:
+		# Wooden water tank
+		_rider(b, rng.randi_range(1, w - 4), rng.randi_range(1, d - 4), Vector3i(3, 3, 3), Color(0.5, 0.34, 0.2), glass, Color(0.3, 0.22, 0.15), VB.S_PLAIN)
+	for i in rng.randi_range(0, 2):
+		_rider(b, rng.randi_range(1, w - 3), rng.randi_range(1, d - 3), Vector3i(2, 1, 2), Color(0.78, 0.8, 0.8), glass, roof, VB.S_PLAIN)
+
+
+## A stepped "pitched" roof on a house: three narrowing layers.
+func _stepped_roof(b: Node3D, roof: Color) -> void:
+	var w := int(b.size_m.x)
+	var d := int(b.size_m.z)
+	var top := b
+	var i := 0
+	while d >= 2 and i < 4:
+		top = _rider(top, 0, 0 if i == 0 else 1, Vector3i(w, 1, d), roof, roof, roof, VB.S_ROOFING)
+		d -= 2
+		i += 1
 
 
 func _shop(b: Node3D, sxz: Vector2i) -> void:
@@ -192,7 +387,8 @@ func _shop(b: Node3D, sxz: Vector2i) -> void:
 	lbl.position = b.position + Vector3(mid, 4.8, -0.08)
 	lbl.rotation.y = PI
 	add_child(lbl)
-	Game.box(Vector3(7, 0.3, 1.4), b.position + Vector3(mid, 4.0, -0.7), Color(0.75, 0.15, 0.2), self)
+	var awning: Color = [Color(0.75, 0.15, 0.2), Color(0.15, 0.45, 0.3), Color(0.15, 0.3, 0.6), Color(0.85, 0.55, 0.1)][_shop_i % 4]
+	_deco(Vector3(7, 0.3, 1.4), b.position + Vector3(mid, 4.0, -0.7), awning)
 	var s := Store.new()
 	s.store_name = info[0]
 	s.payout = info[1]
@@ -202,67 +398,211 @@ func _shop(b: Node3D, sxz: Vector2i) -> void:
 	add_child(s)
 
 
-func _tree(p: Vector3) -> void:
-	var h := rng.randf_range(2.5, 4.0)
-	_static_box(Vector3(0.6, h, 0.6), p + Vector3(0, h * 0.5, 0), Color(0.42, 0.3, 0.2))
+# ---------------------------------------------------------------- parks and plazas
+
+func _park(center: Vector3, w: float) -> void:
+	var g := w - 6.0
+	_deco(Vector3(g, 0.08, g), center + Vector3(0, 0.04, 0), Color(0.35, 0.6, 0.3))
+	var path := Color(0.78, 0.72, 0.6)
+	_deco(Vector3(g, 0.1, 2.4), center + Vector3(0, 0.05, 0), path)
+	_deco(Vector3(2.4, 0.1, g), center + Vector3(0, 0.05, 0), path)
+	# One quarter may hold a pond
+	var pond_q := rng.randi_range(0, 3) if rng.randf() < 0.5 else -1
+	var quads := [Vector3(-1, 0, -1), Vector3(1, 0, -1), Vector3(-1, 0, 1), Vector3(1, 0, 1)]
+	for qi in 4:
+		var qc: Vector3 = center + quads[qi] * (g * 0.25 + 0.6)
+		if qi == pond_q:
+			_deco(Vector3(7.5, 0.14, 7.5), qc + Vector3(0, 0.07, 0), Color(0.55, 0.55, 0.52))
+			_deco(Vector3(6.5, 0.16, 6.5), qc + Vector3(0, 0.08, 0), Color(0.25, 0.48, 0.7))
+			continue
+		for i in rng.randi_range(1, 3):
+			_tree(qc + Vector3(rng.randf_range(-3, 3), 0, rng.randf_range(-3, 3)))
+		if rng.randf() < 0.6:
+			var fc: Color = FLOWERS[rng.randi() % FLOWERS.size()]
+			_deco(Vector3(2.2, 0.3, 1.2), qc + Vector3(rng.randf_range(-2, 2), 0.15, rng.randf_range(-2, 2)), fc)
+	for s in [Vector3(-2.2, 0, 4), Vector3(2.2, 0, -4), Vector3(4, 0, 2.2), Vector3(-4, 0, -2.2)]:
+		_bench(center + s, 0.0 if absf(s.x) > absf(s.z) else PI / 2)
+
+
+func _plaza(center: Vector3, w: float) -> void:
+	var p := w - 2.0
+	_deco(Vector3(p, 0.08, p), center + Vector3(0, 0.04, 0), Color(0.82, 0.78, 0.7))
+	_deco(Vector3(p - 4, 0.09, p - 4), center + Vector3(0, 0.045, 0), Color(0.74, 0.7, 0.64))
+	# Fountain
+	var stone := Color(0.8, 0.8, 0.78)
+	for s in [Vector3(0, 0, -4), Vector3(0, 0, 4)]:
+		_solid(Vector3(8.6, 0.8, 0.6), center + s + Vector3(0, 0.4, 0), stone)
+	for s in [Vector3(-4, 0, 0), Vector3(4, 0, 0)]:
+		_solid(Vector3(0.6, 0.8, 8.6), center + s + Vector3(0, 0.4, 0), stone)
+	_deco(Vector3(7.4, 0.5, 7.4), center + Vector3(0, 0.3, 0), Color(0.3, 0.55, 0.75))
+	_solid(Vector3(1.2, 2.6, 1.2), center + Vector3(0, 1.3, 0), stone)
+	_deco(Vector3(3.0, 0.3, 3.0), center + Vector3(0, 2.4, 0), stone)
+	_deco(Vector3(2.4, 0.25, 2.4), center + Vector3(0, 2.6, 0), Color(0.4, 0.65, 0.85))
+	# Trees in planters at the corners, benches facing the fountain
+	for q in [Vector3(-1, 0, -1), Vector3(1, 0, -1), Vector3(-1, 0, 1), Vector3(1, 0, 1)]:
+		var c: Vector3 = center + q * 8.5
+		_deco(Vector3(2.6, 0.6, 2.6), c + Vector3(0, 0.3, 0), Color(0.55, 0.5, 0.45))
+		_tree(c + Vector3(0, 0.5, 0))
+		_bench(center + q * Vector3(5.5, 0, 0) + Vector3(0, 0, q.z * 7.0), 0.0)
+	for i in 6:
+		var fc: Color = FLOWERS[rng.randi() % FLOWERS.size()]
+		var a := TAU * i / 6.0
+		_deco(Vector3(1.2, 0.35, 1.2), center + Vector3(cos(a), 0, sin(a)) * 10.5 + Vector3(0, 0.2, 0), fc)
+
+
+func _tree(p: Vector3, solid := true) -> void:
+	var kind := rng.randi() % 3
 	var leaf := Color(0.25, 0.5 + rng.randf() * 0.15, 0.22)
-	Game.box(Vector3(3, 2.2, 3), p + Vector3(0, h + 0.9, 0), leaf, self)
-	Game.box(Vector3(2, 1.2, 2), p + Vector3(0, h + 2.4, 0), leaf.lightened(0.1), self)
+	var trunk := Color(0.42, 0.3, 0.2)
+	match kind:
+		0:
+			# Round
+			var h := rng.randf_range(2.5, 4.0)
+			_trunk(Vector3(0.6, h, 0.6), p + Vector3(0, h * 0.5, 0), trunk, solid)
+			_deco(Vector3(3, 2.2, 3), p + Vector3(0, h + 0.9, 0), leaf)
+			_deco(Vector3(2, 1.2, 2), p + Vector3(0, h + 2.4, 0), leaf.lightened(0.1))
+		1:
+			# Pine
+			var dark := Color(0.15, 0.38 + rng.randf() * 0.1, 0.2)
+			_trunk(Vector3(0.5, 2.0, 0.5), p + Vector3(0, 1.0, 0), trunk, solid)
+			for i in 4:
+				var s := 3.4 - i * 0.8
+				_deco(Vector3(s, 1.1, s), p + Vector3(0, 2.0 + i * 1.0, 0), dark)
+		_:
+			# Tall and thin
+			var h := rng.randf_range(2.0, 3.0)
+			_trunk(Vector3(0.45, h, 0.45), p + Vector3(0, h * 0.5, 0), trunk, solid)
+			_deco(Vector3(1.6, 4.5, 1.6), p + Vector3(0, h + 2.0, 0), leaf.darkened(0.1))
+
+
+func _trunk(size: Vector3, pos: Vector3, c: Color, solid: bool) -> void:
+	if solid:
+		_solid(size, pos, c)
+	else:
+		_deco(size, pos, c)
+
+
+func _bench(p: Vector3, yaw: float) -> void:
+	var wood := Color(0.55, 0.38, 0.22)
+	_deco(Vector3(1.8, 0.1, 0.5), p + Vector3(0, 0.45, 0), wood, false, yaw)
+	_deco(Vector3(1.8, 0.4, 0.08), p + Vector3(0, 0.75, 0) + Vector3(0, 0, 0.22).rotated(Vector3.UP, yaw), wood, false, yaw)
+	for s in [-0.75, 0.75]:
+		_deco(Vector3(0.08, 0.45, 0.45), p + Vector3(s, 0.22, 0).rotated(Vector3.UP, yaw), Color(0.2, 0.2, 0.22), false, yaw)
+
+
+# ---------------------------------------------------------------- streets
+
+## Lamps, benches, bins, hydrants and trees along the four sides of a block.
+func _street_furniture(x0: float, z0: float, w: float, district: String) -> void:
+	# Each side: start corner, direction along the side, direction towards the road
+	var sides := [
+		[Vector3(x0, 0, z0), Vector3(1, 0, 0), Vector3(0, 0, -1)],
+		[Vector3(x0, 0, z0 + w), Vector3(1, 0, 0), Vector3(0, 0, 1)],
+		[Vector3(x0, 0, z0), Vector3(0, 0, 1), Vector3(-1, 0, 0)],
+		[Vector3(x0 + w, 0, z0), Vector3(0, 0, 1), Vector3(1, 0, 0)],
+	]
+	for s in sides:
+		var start: Vector3 = s[0]
+		var along: Vector3 = s[1]
+		var out: Vector3 = s[2]
+		var curb: Vector3 = start - out * 0.6
+		for t in [4.0, 14.0, 24.0]:
+			_lamp(curb + along * t, out)
+		for t in [9.0, 19.0]:
+			var p: Vector3 = start - out * 2.5 + along * t
+			var r := rng.randf()
+			if district == "residential":
+				if r < 0.7:
+					_tree(p, false)
+			elif r < 0.25:
+				_bench(p, atan2(out.x, out.z))
+			elif r < 0.45:
+				_deco(Vector3(0.5, 0.9, 0.5), p + Vector3(0, 0.45, 0), Color(0.2, 0.35, 0.25))
+				_deco(Vector3(0.56, 0.08, 0.56), p + Vector3(0, 0.92, 0), Color(0.15, 0.25, 0.18))
+			elif r < 0.6:
+				_deco(Vector3(0.3, 0.7, 0.3), p + Vector3(0, 0.35, 0), Color(0.85, 0.15, 0.12))
+				_deco(Vector3(0.5, 0.12, 0.16), p + Vector3(0, 0.5, 0), Color(0.85, 0.15, 0.12), false, atan2(along.x, along.z))
+			elif r < 0.7 and district == "downtown":
+				var nc: Color = [Color(0.15, 0.3, 0.7), Color(0.85, 0.2, 0.2), Color(0.95, 0.75, 0.1)][rng.randi() % 3]
+				_deco(Vector3(0.5, 1.1, 0.45), p + Vector3(0, 0.55, 0), nc)
+
+
+func _lamp(p: Vector3, out: Vector3) -> void:
+	var pole := Color(0.22, 0.23, 0.25)
+	_deco(Vector3(0.16, 6.0, 0.16), p + Vector3(0, 3.0, 0), pole)
+	var arm := p + out * 0.8 + Vector3(0, 5.95, 0)
+	_deco(Vector3(0.12, 0.12, 1.7), arm, pole, false, atan2(out.x, out.z))
+	_deco(Vector3(0.45, 0.16, 0.7), p + out * 1.5 + Vector3(0, 5.85, 0), Color(1.0, 0.95, 0.75), true, atan2(out.x, out.z))
 
 
 func _markings() -> void:
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	var bm := BoxMesh.new()
-	bm.size = Vector3(0.25, 0.03, 2.5)
-	mm.mesh = bm
-	var xforms: Array = []
+	var yellow := Color(0.95, 0.8, 0.2)
 	for k in NB + 1:
 		for seg in NB:
-			var start := seg * B + ROAD_HALF + 1.5
-			var t := start
+			var t := seg * B + ROAD_HALF + 1.5
 			while t < (seg + 1) * B - ROAD_HALF - 1.5:
 				# along z (road at x = k*B) and along x (road at z = k*B)
-				xforms.append(Transform3D(Basis(), Vector3(k * B, 0.02, t)))
-				xforms.append(Transform3D(Basis(Vector3.UP, PI / 2), Vector3(t, 0.02, k * B)))
+				_deco(Vector3(0.25, 0.03, 2.5), Vector3(k * B, 0.02, t), yellow)
+				_deco(Vector3(2.5, 0.03, 0.25), Vector3(t, 0.02, k * B), yellow)
 				t += 5.0
-	mm.instance_count = xforms.size()
-	for i in xforms.size():
-		mm.set_instance_transform(i, xforms[i])
-	var mmi := MultiMeshInstance3D.new()
-	mmi.multimesh = mm
-	mmi.material_override = Game.mat(Color(0.95, 0.8, 0.2))
-	add_child(mmi)
+
+
+## Crosswalks and traffic lights.
+func _intersections() -> void:
+	var white := Color(0.92, 0.92, 0.9)
+	for ix in NB + 1:
+		for iz in NB + 1:
+			var c := intersection(Vector2i(ix, iz))
+			for side in [-1.0, 1.0]:
+				for i in 10:
+					var off := -5.4 + i * 1.2
+					if c.z + side * 7.6 > 0.0 and c.z + side * 7.6 < CITY:
+						_deco(Vector3(0.6, 0.03, 2.4), c + Vector3(off, 0.025, side * 7.6), white)
+					if c.x + side * 7.6 > 0.0 and c.x + side * 7.6 < CITY:
+						_deco(Vector3(2.4, 0.03, 0.6), c + Vector3(side * 7.6, 0.025, off), white)
+			# Traffic lights on two corners
+			for q in [Vector2(1, 1), Vector2(-1, -1)]:
+				var p := c + Vector3(q.x * 6.6, 0, q.y * 6.6)
+				if p.x < 0.0 or p.z < 0.0 or p.x > CITY or p.z > CITY:
+					continue
+				_traffic_light(p, Vector3(-q.x, 0, 0), Vector3(0, 0, -q.y))
+
+
+func _traffic_light(p: Vector3, face_a: Vector3, face_b: Vector3) -> void:
+	var pole := Color(0.18, 0.18, 0.2)
+	_deco(Vector3(0.18, 4.2, 0.18), p + Vector3(0, 2.1, 0), pole)
+	for f in [face_a, face_b]:
+		var h: Vector3 = p + Vector3(0, 3.5, 0) + f * 0.25
+		_deco(Vector3(0.35, 1.0, 0.35), h, Color(0.1, 0.1, 0.1))
+		var lit := rng.randi() % 2
+		_deco(Vector3(0.22, 0.22, 0.05), h + Vector3(0, 0.3, 0) + f * 0.18, Color(0.95, 0.15, 0.1) if lit == 0 else Color(0.3, 0.08, 0.06), lit == 0, atan2(f.x, f.z))
+		_deco(Vector3(0.22, 0.22, 0.05), h + Vector3(0, -0.3, 0) + f * 0.18, Color(0.2, 0.95, 0.3) if lit == 1 else Color(0.06, 0.25, 0.08), lit == 1, atan2(f.x, f.z))
 
 
 func _airfield() -> void:
+	var ax := CITY + 75.0
 	var g := Color(0.36, 0.58, 0.3)
-	Game.box(Vector3(170, 0.02, 400), Vector3(415, 0.01, 160), g, self)
-	Game.box(Vector3(30, 0.04, 360), Vector3(395, 0.02, 160), Color(0.16, 0.16, 0.17), self)
-	var z := -5.0
-	while z < 335.0:
-		Game.box(Vector3(0.6, 0.06, 6), Vector3(395, 0.03, z), Color(0.95, 0.95, 0.95), self)
+	_deco(Vector3(176, 0.02, CITY + 90), Vector3(CITY + 98, 0.01, CITY * 0.5), g)
+	_deco(Vector3(30, 0.04, CITY + 40), Vector3(ax, 0.02, CITY * 0.5), Color(0.16, 0.16, 0.17))
+	var z := -15.0
+	while z < CITY + 15.0:
+		_deco(Vector3(0.6, 0.06, 6), Vector3(ax, 0.03, z), Color(0.95, 0.95, 0.95))
 		z += 14.0
 	var lbl := Label3D.new()
 	lbl.text = "CUBEBURG AIRFIELD"
 	lbl.font_size = 160
 	lbl.pixel_size = 0.03
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	lbl.position = Vector3(440, 18, 60)
+	lbl.position = Vector3(ax + 45, 18, 60)
 	add_child(lbl)
-	# Hangar
-	var hb := VB.new()
-	hb.position = Vector3(425, 0, 30)
-	add_child(hb)
-	hb.setup(Vector3i(24, 10, 26), Color(0.6, 0.62, 0.6), Color(0.3, 0.4, 0.45), Color(0.45, 0.2, 0.2))
-	hb.index = buildings.size()
-	buildings.append(hb)
+	# Hangars and a control tower
+	_new_building(Vector3(ax + 30, 0, 30), Vector3i(24, 10, 26), Color(0.6, 0.62, 0.6), Color(0.3, 0.4, 0.45), Color(0.45, 0.2, 0.2), VB.S_WAREHOUSE)
+	_new_building(Vector3(ax + 30, 0, 140), Vector3i(24, 10, 26), Color(0.62, 0.6, 0.55), Color(0.3, 0.4, 0.45), Color(0.4, 0.4, 0.42), VB.S_WAREHOUSE)
+	var tower := _new_building(Vector3(ax + 40, 0, 95), Vector3i(4, 18, 4), Color(0.85, 0.85, 0.82), Color(0.3, 0.4, 0.45), Color(0.4, 0.4, 0.42), VB.S_PLAIN)
+	_rider(tower, -2, -2, Vector3i(8, 4, 8), Color(0.85, 0.85, 0.82), Color(0.3, 0.5, 0.6), Color(0.3, 0.3, 0.32), VB.S_CURTAIN)
 	plane_spots = [
-		[Vector3(395, 0, 10), PI],
-		[Vector3(412, 0, 70), PI],
-		[Vector3(412, 0, 110), PI],
+		[Vector3(ax, 0, 10), PI],
+		[Vector3(ax + 17, 0, 70), PI],
+		[Vector3(ax + 17, 0, 110), PI],
+		[Vector3(ax + 17, 0, 190), PI],
 	]
-
-
-func lattice_n() -> int:
-	return NB * 2

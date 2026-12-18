@@ -7,7 +7,8 @@ const L_WORLD := 1
 const L_CHAR := 2
 const L_VEHICLE := 4
 const L_DEBRIS := 8
-const MASK_SHOT := L_WORLD | L_CHAR | L_VEHICLE
+const L_CORPSE := 16
+const MASK_SHOT := L_WORLD | L_CHAR | L_VEHICLE | L_CORPSE
 
 const Rocket = preload("res://scripts/rocket.gd")
 const Pickup = preload("res://scripts/pickup.gd")

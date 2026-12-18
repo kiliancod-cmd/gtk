@@ -301,7 +301,7 @@ func die() -> void:
 ## Where this player starts and wakes up (online players stand side by side).
 static func spawn_point() -> Vector3:
 	var slot := Net.my_slot if Net.active else 0
-	return Game.city.corner_pos(Vector2i(9, 7)) + Vector3(slot * 1.6, 0.2, 0)
+	return Game.city.corner_pos(Game.city.SPAWN) + Vector3(slot * 1.6, 0.2, 0)
 
 
 func _respawn() -> void:
