@@ -35,7 +35,7 @@ extends Node
 const PORT := 24565
 const MAX_PLAYERS := 6
 const TEAM_SIZE := 3
-const VERSION := 9
+const VERSION := 10
 const SEND_RATE := 20.0
 # Robbers wear warm colours, cops are told apart by blue name tags
 const SLOT_COLORS := [Color(0.92, 0.32, 0.22), Color(0.98, 0.62, 0.15), Color(0.72, 0.32, 0.88),
@@ -499,10 +499,10 @@ func _physics_process(delta: float) -> void:
 	if p.seat and is_instance_valid(p.seat):
 		vkey = "p:" + p.seat.net_key     # in the back seat (not driving it)
 	# Flags: aiming, dead, parachute, wanted stars (3 bits), which weapon (3 bits),
-	# hands up, handcuffed
+	# hands up, handcuffed, sitting or lying down (the seat is found from the position)
 	var flags: int = (1 if p.aiming else 0) | (2 if p.dead else 0) | (4 if p.parachute else 0) \
 		| (Game.stars() << 3) | (maxi(Weapons.ALL.find(p.weapon().id), 0) << 6) \
-		| (512 if p.hands_up else 0) | (1024 if p.cuffed else 0)
+		| (512 if p.hands_up else 0) | (1024 if p.cuffed else 0) | (2048 if not p.rest.is_empty() else 0)
 	_pstate.rpc(p.global_position, p.model.rotation.y, Vector2(p.velocity.x, p.velocity.z).length(), flags, vkey, p.health)
 	for key in vehicles:
 		var v = vehicles[key]

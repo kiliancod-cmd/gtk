@@ -39,6 +39,7 @@ A voxel open-world game made with [Godot 4.8](https://godotengine.org). You walk
 | Get in / out of a car, plane, jet or tank | F |
 | Big map of the whole city | M |
 | Every key in the game | F1 |
+| Sit or lie down | E next to a bench, chair, stool, sofa or bed (E, Space or a step gets you up) |
 | Show / hide controls | H |
 | Free the mouse | Esc (click to grab it again) |
 
@@ -64,19 +65,20 @@ In the start menu you pick a side. It counts online (up to 3 convicts against up
 - **Mugging and hold-ups:** E robs a person with your gun out. To hold up a shop you need a gun: walk in, aim at the clerk and keep aiming.
 - **Burglary:** houses have a front door. Hold E there to break in and grab what's inside ($80–420). The house alarm may go off (less often with a lock pick), or a neighbour may call it in. The same house is empty for a while afterwards.
 - **Locked cars:** parked cars that aren't yours are locked. F starts picking the lock: a pin slides back and forth, and you press F each time it is in the green zone, three times in a row. Every hit makes the pin faster, and a miss can set off the car alarm (which brings the police). A lock pick from Cubeburg Arms makes the green zone bigger, needs only two hits and sets off fewer alarms. Once you're in, that car stays unlocked for you.
+- **Plate checks:** the police remember stolen cars. Drive one past a police officer or patrol car while nobody is looking for you and they start checking your plate (a bar shows how far they've got). They need about 3 seconds within 30 m with a clear view; if you get out of sight first, the check runs down again. If they finish, the car is reported stolen and they come after you. Cars you bought are never a problem.
 - **Carjacking and car theft:** F next to a car with a driver throws them out. Taking a parked car, a police cruiser, a plane or something off the dealer's lot gets reported.
 - **Seen by a cop:** if a police officer or a passing cruiser sees you picking a lock or pulling someone out of their car, they come to arrest you. Officers who come for an arrest don't shoot: they run up and grab you, and if they hold on for a second and a half you're busted. Run, or fight back, but shooting at them (or 3 stars or more) turns it back into a gunfight.
 - **Cubeburg Realty** (the estate agent, R on the map): the only place to buy a hideout. Stand inside and press 1 to 3.
 - **Hideouts:** three places in the city are for sale, for convicts only, each furnished in its own style:
   - **The Shack** ($4,000, south-east edge): a rusty tin cabin with a porch, an old armchair, a mattress behind a curtain, a CRT TV and a camping kitchen. The yard has a chain-link fence, a car on blocks, tyres, oil drums, a washing line, a kennel and an outhouse.
-  - **Downtown Loft** ($15,000): a brick warehouse with factory windows, a water tank and a fire escape. Inside: steel beams, a leather L-sofa, a big TV, a kitchen island with bar stools, a pool table, a bar with a neon sign, a sleeping deck up a staircase, and turntables with speakers.
-  - **Hillside Villa** ($45,000): a modern house with a glass front and a deep roof. A living room with a fireplace and art, a dining room with a table for six under a chandelier, a bedroom and a kitchen. Out the back: a pool, loungers, umbrellas, a hot tub, a barbecue and palm trees.
+  - **Downtown Loft** ($15,000): a brick warehouse with factory windows, a water tank and a fire escape. Inside: steel beams, a leather L-sofa facing a big TV, a kitchen island with bar stools, a pool table, a bar with a neon sign, a sleeping deck up a staircase, and turntables with speakers.
+  - **Hillside Villa** ($45,000): a modern house with a glass front and a deep roof. A living room with an L-shaped sofa around the fireplace and a TV on a low cabinet, a dining room with a table for six under a chandelier, a bedroom and a kitchen. Out the back: a pool, loungers, umbrellas, a hot tub, a barbecue and palm trees.
 
   The door shows whether it's for sale. Each one is yours until you leave the game, even if you're busted, and online everyone sees whose it is. Inside, the heat comes off you much faster, and the stash sells four made-up drugs: **Green** ($40, heals you, slows you down a bit), **Rush** ($150, you run much faster), **Numb** ($250, bullets hurt half as much) and **Rainbow** ($400, the world melts and you jump like a cat). Each lasts under a minute and bends the screen in its own way. Four doses within two minutes is an overdose.
 - **Street dealers:** three drug dealers in purple hoodies stand on street corners (D on the map). They sell the same four drugs to convicts at one and a half times the hideout price, but a cop who sees the deal calls it in. A cop can bust a dealer with E for $250; a new one turns up later.
 - **Cubeburg Aviation** (A on the map), just outside the airfield entrance: buy a **Trainer** ($18,000), **Tourer** ($25,000) or the faster **Sport** ($40,000). If you rent a hangar bay with room in it, the plane goes straight into your bay; otherwise it waits on one of the two stands on the apron behind the shop, facing the runway.
 - **Private hangar** at the airfield, just inside the main entrance: rent a bay for $20,000 (anyone can), then buy a **Trainer** ($18,000), **Tourer** ($25,000) or the faster **Sport** ($40,000). Your bay holds four planes. Roll one out, fly it, park it back inside and put it away. Planes in your bay are safe when you're busted; planes left outside are gone.
-- **Air base:** soldiers guard the gate. Walk in and they tell you to turn around; stay more than a few seconds, or come back in a stolen jet or tank, and they open fire. Cops are let through.
+- **Air base:** soldiers guard the gate. Walk in and they tell you to turn around; stay more than a few seconds, or come back in a stolen jet or tank, and they open fire. Put your hands up and they hold their fire. Cops are let through.
 - **Cubeburg Arms** (two shops in town): Glock $250, sawed-off $900, rocket launcher $5,000, ammo boxes, body armour $350 (soaks up most of the damage until it is used up) and a lock pick $200. Stand inside and press 1 to 5.
 - **Cubeburg Motors** (car dealer): five cars from $1,600 to $14,000. E buys one, F steals it. A car you bought is yours: nobody calls the police when you get in. Planes are sold at Cubeburg Aviation (see below).
 - **Busted:** if the police arrest you, or kill you while chasing you, you lose your cash, guns, armour, lock pick and the cars you bought, and walk out of the prison gate again with nothing. Any other death sends you to the clinic, as before, with a 10% bill.
@@ -112,6 +114,7 @@ What is shared: every player (dressed for their team, with a name tag and a mark
 
 ## What's in it
 
+- **Take a seat:** sit on any of the 400-odd benches in town, and on the chairs, stools and sofas in the hideouts; lie down on the beds and the villa's sun loungers. Press E next to one, and E, Space or a step to get up. Other players see you sitting or lying there.
 - **Maps:** the minimap turns with you and shows the important places as lettered badges: gun shops (G), the car dealer (C), the estate agent (R), the plane shop (A), the hangar (H), the hideouts (P, gold when it's yours), drug dealers (D), the police station, clinic, prison and air base. Shops you can hold up are green dots, and convicts also see the houses they can break into. The places that matter most stay pinned to the edge when they're off the minimap. Press **M** for a map of the whole city with names, a legend, the other players and, for cops, the radio calls. Press **F1** for every key in the game.
 - **Places:** Cubeburg Prison west of the city, with walls, watchtowers and a road into town. The police station with its car park and booking bay, the Cubeburg Motors car dealer, two Cubeburg Arms gun shops, and the clinic. Every street has a name, so the radio can tell cops where to go.
 - **The city:** 12 by 12 blocks. Glass and office towers downtown (some step back as they rise, with spires, machine rooms and water tanks on the roofs), offices around them, houses with stepped roofs and lawns on the edges, and warehouses with chimneys in the south-east corner. Streets have lamps, traffic lights, crosswalks, benches, bins, hydrants and trees; there are parks with ponds and flower beds, and plazas with fountains.
@@ -162,7 +165,7 @@ scripts/remote_player.gd  other players as seen on your screen
 scripts/menu.gd       start menu (menu.tscn is the first scene)
 tests/smoke.tscn      automated test that plays through the main features
 tests/story.tscn      a convict's career (add  -- cop  for a cop's shift: radio call, arrest, the drive to the station, booking, interrogation, busting a dealer, the AR-15)
-tests/life.tscn       lock picking, a cop who sees it, the soldiers, the airfield fence, the estate agent, a hideout and its stash, a street dealer, the plane shop, the hangar, plane controls, the big map and key list
+tests/life.tscn       lock picking, a cop who sees it, the soldiers, the airfield fence, the estate agent, a hideout and its stash, a street dealer, the plane shop, the hangar, plane controls, the big map and key list, sitting and lying down, police plate checks
 tests/perf.tscn       timing check: load time and the cost of explosions and collapses
 tests/military.tscn   building toppling, fighter jet and tank check
 tests/teams.tscn      both teams' guns and rules, solo

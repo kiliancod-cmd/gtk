@@ -22,6 +22,8 @@ func _ready() -> void:
 	await _soldiers(p)
 	await _fence()
 	await _property(p)
+	await _furniture(p)
+	await _plates(p)
 	await _dealer(p)
 	await _plane_shop(p)
 	await _hangar(p)
@@ -233,6 +235,134 @@ func _property(p) -> void:
 	Game.clear_heat()
 
 
+## The furniture: what you see from each front door, and sitting and lying
+## down on the sofas, the beds and a bench in town.
+func _furniture(p) -> void:
+	var counts := []
+	for i in 3:
+		var r: Rect2 = Game.city.properties[i].rect.grow(0.5)
+		var sit := 0
+		var lie := 0
+		for s in Game.city.seats:
+			if r.has_point(Vector2(s.p.x, s.p.z)):
+				if s.lie:
+					lie += 1
+				else:
+					sit += 1
+		counts.append("%s %d seats %d beds" % [Game.city.properties[i].name, sit, lie])
+	var benches := 0
+	for s in Game.city.seats:
+		if not s.lie and s.h == 0.5:
+			benches += 1
+	print("[life] seats: %s, %d bench seats in town" % [", ".join(counts), benches])
+	for i in [1, 2]:
+		var door: Vector3 = Game.city.properties[i].door
+		await _look("57_door_view_%d" % i, door + Vector3(0, 1.7, -1.2), door + Vector3(0, 1.0, 6.0))
+	# Sit on each sofa seat in the villa's living room and the loft's: facing the right way?
+	for i in [2, 1]:
+		var r: Rect2 = Game.city.properties[i].rect
+		var best := {}
+		for s in Game.city.seats:
+			if s.h == 0.56 and r.has_point(Vector2(s.p.x, s.p.z)) and absf(s.yaw) > 1.0:
+				best = s
+				break
+		var f := Vector3(0, 0, -1).rotated(Vector3.UP, best.yaw)
+		p.global_position = best.p + f * 0.95 + Vector3.UP * 0.1
+		await _wait(0.5)
+		var h: String = p.hint()
+		p._interact()
+		await _wait(0.3)
+		print("[life] %s, the side sofa: hint '%s', sitting=%s pose=%s, facing %s" % [Game.city.properties[i].name, h, not p.rest.is_empty(), p.model.rest, "west" if f.x < -0.9 else ("east" if f.x > 0.9 else str(f))])
+		await _look("58_sofa_%d" % i, best.p + f * 2.6 + Vector3(0.8, 1.7, 0), best.p + Vector3(0, 0.7, 0), false)
+		Input.action_press("interact")
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		Input.action_release("interact")
+		await _wait(0.4)
+		print("[life]   E: standing=%s, %.1f m in front of the seat" % [p.rest.is_empty(), Vector2(p.global_position.x - best.p.x, p.global_position.z - best.p.z).length()])
+	# Lie down on the villa's bed
+	var vr: Rect2 = Game.city.properties[2].rect
+	for s in Game.city.seats:
+		if s.lie and s.h == 0.8 and vr.has_point(Vector2(s.p.x, s.p.z)):
+			p.global_position = s.p + Vector3(0, 0, -0.9) + Vector3.UP * 0.1
+			await _wait(0.5)
+			var h2: String = p.hint()
+			p._interact()
+			await _wait(0.3)
+			print("[life] villa bed: hint '%s', pose=%s, model tipped %.2f" % [h2, p.model.rest, p.model.rotation.x])
+			await _look("59_bed", s.p + Vector3(2.2, 2.2, 0.4), s.p + Vector3(0, 0.8, 1.0), false)
+			p.take_damage(1.0, null)
+			print("[life]   hurt: up again=%s" % p.rest.is_empty())
+			break
+	# A bench in town; a step forward gets you up
+	for s in Game.city.seats:
+		if not s.lie and s.h == 0.5 and absf(s.p.x) < 300.0 and s.p.z > 100.0:
+			var f := Vector3(0, 0, -1).rotated(Vector3.UP, s.yaw)
+			p.global_position = s.p + f * 0.9 + Vector3.UP * 0.2
+			await _wait(0.5)
+			p._interact()
+			await _wait(0.3)
+			print("[life] bench: sitting=%s at %s, net flag=%s" % [not p.rest.is_empty(), (s.p as Vector3).snapped(Vector3.ONE * 0.1), not p.rest.is_empty()])
+			await _look("60_bench", s.p + f * 2.6 + Vector3(0.6, 1.6, 0), s.p + Vector3(0, 0.6, 0), false)
+			Input.action_press("forward")
+			await _wait(0.4)
+			Input.action_release("forward")
+			print("[life]   W: standing=%s" % p.rest.is_empty())
+			break
+
+
+## Driving a stolen car past the police: they need time to read the plate.
+func _plates(p) -> void:
+	var st = Game.story
+	var car = await _parked_car()
+	var at: Vector3 = Game.city.intersection(Vector2i(4, 6)) + Vector3(0, 0.5, 0)
+	car.global_position = at
+	car.rotation = Vector3.ZERO
+	await _wait(0.3)
+	car.set_meta("unlocked", true)
+	p.global_position = car.global_position + Vector3(2.5, 0.3, 0)
+	await _wait(0.3)
+	p.enter_vehicle(car)
+	await _wait(0.3)
+	print("[life] stole a car: stolen=%s stars=%d" % [car.get_meta("stolen", false), Game.stars()])
+	Game.clear_heat()
+	await _wait(0.5)
+	# A cop on the corner, 18 m away, in plain sight
+	var cop = load("res://scripts/npc.gd").new()
+	cop.is_cop = true
+	cop.position = at + Vector3(0, 0, 18.0)
+	main.add_child(cop)
+	await _wait(1.5)
+	print("[life] 1.5 s in front of a cop: checking=%.2f stars=%d" % [st.scan / st.SCAN_TIME, Game.stars()])
+	await _shot("61_plate_check")
+	cop.queue_free()
+	await _wait(2.5)
+	print("[life] cop gone before he finished: stars=%d, check back to %.2f" % [Game.stars(), st.scan])
+	cop = load("res://scripts/npc.gd").new()
+	cop.is_cop = true
+	cop.position = at + Vector3(0, 0, 18.0)
+	main.add_child(cop)
+	var t := 0.0
+	while Game.stars() == 0 and t < 6.0:
+		await _wait(0.1)
+		t += 0.1
+	print("[life] cop stays: stars=%d after %.1f s, cop state=%s" % [Game.stars(), t, cop.state])
+	cop.queue_free()
+	Game.clear_heat()
+	# A car you bought: nothing to see
+	car.remove_meta("stolen")
+	cop = load("res://scripts/npc.gd").new()
+	cop.is_cop = true
+	cop.position = at + Vector3(0, 0, 18.0)
+	main.add_child(cop)
+	await _wait(4.0)
+	print("[life] own car in front of a cop for 4 s: stars=%d" % Game.stars())
+	cop.queue_free()
+	p.exit_vehicle()
+	Game.clear_heat()
+	await _wait(0.3)
+
+
 ## A street dealer: street prices, and a cop might be watching.
 func _dealer(p) -> void:
 	var es = Game.story.estate
@@ -309,7 +439,7 @@ func _maps(p) -> void:
 
 
 ## A picture from a free camera at 'from' looking at 'at'.
-func _look(name: String, from: Vector3, at: Vector3) -> void:
+func _look(name: String, from: Vector3, at: Vector3, hide := true) -> void:
 	if not shots:
 		return
 	var c := Camera3D.new()
@@ -319,7 +449,7 @@ func _look(name: String, from: Vector3, at: Vector3) -> void:
 	c.global_position = from
 	c.look_at(at)
 	c.current = true
-	Game.player.visible = false
+	Game.player.visible = not hide
 	await _wait(0.3)
 	await _shot(name)
 	Game.player.visible = true

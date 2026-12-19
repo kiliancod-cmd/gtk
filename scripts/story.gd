@@ -31,6 +31,8 @@ const START_CASH := 60
 const CUFF_TIME := 1.0
 const BURGLE_TIME := 4.5
 const PICK_TIME := 1.8
+const SCAN_TIME := 3.0         # how long the police need a good look at a plate
+const SCAN_RANGE := 30.0       # and how close they must be to read it
 
 var started := false
 var incidents: Array = []      # cop: {text, place, pos, t, peer, follow, beam, label, marker}
@@ -56,6 +58,10 @@ var _base_t := 0.0             # how long a convict has been inside the air base
 var _base_warn_t := 0.0
 var _base_called := false
 var soldiers_angry_until := -100.0
+var scan := 0.0                # how far the police got running our stolen car's plate
+var _scan_seen := false
+var _scan_check_t := 0.0
+var _scan_shown := false
 
 
 func _ready() -> void:
@@ -166,6 +172,8 @@ func _process(delta: float) -> void:
 	_holding(delta)
 	_picking(delta)
 	_base(delta)
+	if Net.my_team == "robber":
+		_plates(delta)
 	_update_incidents()
 	if Net.my_team == "cop":
 		_book_t -= delta
@@ -309,10 +317,14 @@ func entering(v: Node3D) -> void:
 	var me := Net.my_id()
 	var mine: bool = v.get_meta("owner", -1) == me or v.get_meta("taken", -1) == me
 	var plane := v.has_method("is_plane") and not v.has_method("is_jet")
+	if v.get("driver") == "ai" or v.get("driver") == "police":
+		v.set_meta("stolen", true)     # carjacked (car.gd reports it)
 	if v.has_meta("price"):
 		sold(v)
+		v.set_meta("stolen", true)
 		Game.crime(1.0, "You took it without paying!", "%s stolen from %s" % [v.kind_name(), "the airfield" if plane else "Cubeburg Motors"], v.global_position)
 	elif not mine and v.get("driver") == "none" and not v.has_method("is_jet") and not v.has_method("is_tank"):
+		v.set_meta("stolen", true)
 		if v.get("police"):
 			if not v.deployed:
 				Game.crime(1.2, "Stole a police car")
@@ -459,6 +471,53 @@ func police_see(pos: Vector3) -> bool:
 	return false
 
 
+## Driving a stolen car while nobody is looking for us: police who get a good
+## look at it (within 30 m, in plain sight, for 3 seconds) run the plate and
+## come after us. Speeding past or ducking out of sight before they finish
+## doesn't give them the time; the check runs down again once they lose us.
+func _plates(delta: float) -> void:
+	var v = Game.player.vehicle
+	var hot: bool = v != null and is_instance_valid(v) and v.has_method("is_car") and not v.wrecked \
+		and v.get_meta("stolen", false) and Game.stars() == 0
+	_scan_check_t -= delta
+	if hot and _scan_check_t <= 0.0:
+		_scan_check_t = 0.2
+		_scan_seen = _scanned_by(v)
+	var looking: bool = hot and _scan_seen
+	if looking:
+		scan += delta
+	else:
+		scan = maxf(0.0, scan - delta * 1.5) if hot else 0.0
+	if scan >= SCAN_TIME:
+		scan = 0.0
+		Game.crime(1.0, "Plate check: the car is stolen! The police are after you", "Stolen %s spotted" % v.kind_name().to_lower(), v.global_position)
+	if scan > 0.0:
+		Game.hud.set_progress(scan / SCAN_TIME, "The police are checking your plate..." if looking else "Out of sight...")
+	elif _scan_shown:
+		Game.hud.set_progress(-1.0, "")
+	_scan_shown = scan > 0.0
+
+
+## Can any police officer read v's plate from where they are?
+func _scanned_by(v: Node3D) -> bool:
+	var pos := v.global_position
+	var eye := pos + Vector3.UP * 0.9
+	for c in get_tree().get_nodes_in_group("cop"):
+		if not c.dead and c.global_position.distance_to(pos) < SCAN_RANGE and _clear(c.global_position + Vector3.UP * 1.6, eye):
+			return true
+	for pc in get_tree().get_nodes_in_group("police_car"):
+		if pc == v or pc.wrecked or not (pc.driver == "ai" or pc.driver == "police"):
+			continue
+		if pc.global_position.distance_to(pos) < SCAN_RANGE and _clear(pc.global_position + Vector3.UP * 1.6, eye):
+			return true
+	for id in Net.puppets:
+		var pup = Net.puppets[id]
+		if is_instance_valid(pup) and pup.team == "cop" and not pup.dead and pup.global_position.distance_to(pos) < SCAN_RANGE \
+				and _clear(pup.global_position + Vector3.UP * 1.6, eye):
+			return true
+	return false
+
+
 func _clear(a: Vector3, b: Vector3) -> bool:
 	return Game.ray(a, b, [], Game.L_WORLD).is_empty()
 
@@ -499,7 +558,10 @@ func _base(delta: float) -> void:
 func base_hostile() -> bool:
 	if Net.my_team != "robber" or not started:
 		return false
-	var v = Game.player.vehicle
+	var p := Game.player
+	if p.hands_up or p.cuffed or p.seat or p.jailed:
+		return false     # given up or in custody: the soldiers hold their fire
+	var v = p.vehicle
 	if v and (v.has_method("is_jet") or v.has_method("is_tank")):
 		return true
 	return _base_t > 4.0 or Game.now() < soldiers_angry_until

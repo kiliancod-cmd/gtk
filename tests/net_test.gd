@@ -85,6 +85,15 @@ func _ready() -> void:
 			Input.action_release("forward")
 			await _wait(1.5)
 			p.exit_vehicle()
+			# Sit down on a bench and stay there: everyone should see it
+			await _wait(0.5)
+			for s in Game.city.seats:
+				if not s.lie and s.h == 0.5:
+					p.global_position = s.p + Vector3(0, 0, -0.95).rotated(Vector3.UP, s.yaw) + Vector3.UP * 0.2
+					await _wait(0.5)
+					p._interact()
+					break
+			print("[net %s] sitting on a bench: %s" % [me, not p.rest.is_empty()])
 		2:
 			# Chip a wall with a bullet
 			var b = Game.city.buildings[10]
@@ -176,7 +185,7 @@ func _ready() -> void:
 	print("[net %s]   tank0 at %s turret %.2f puppet=%s   jet0 at %s speed %.0f afterburner=%s" % [me, tk2.global_position.snapped(Vector3.ONE), tk2.turret_yaw, tk2.net_puppet, jt2.global_position.snapped(Vector3.ONE), jt2.speed, jt2.afterburner])
 	for id in Net.puppets:
 		var pup = Net.puppets[id]
-		print("[net %s]   sees %s (%s, holding %s) at %s" % [me, pup.player_name, pup.team, pup.model.gun_id, pup.global_position.snapped(Vector3.ONE * 0.1)])
+		print("[net %s]   sees %s (%s, holding %s) at %s%s" % [me, pup.player_name, pup.team, pup.model.gun_id, pup.global_position.snapped(Vector3.ONE * 0.1), ("  " + pup.model.rest + "ting") if pup.resting else ""])
 	print("[net %s]   my position %s, near the prison gate=%s, radio calls heard=%d (%s)" % [me, p.global_position.snapped(Vector3.ONE * 0.1),
 		p.global_position.distance_to(Game.city.PRISON_GATE) < 12.0, _calls, Game.story.dispatch_line()])
 	print("[net %s]   property owners: %s" % [me, Game.story.estate.owner_names])

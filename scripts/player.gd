@@ -40,6 +40,7 @@ var jailed := false           # sitting in the interrogation room
 var death_text := ""          # what the screen says when we go down ("" = the usual)
 var _grab_t := 0.0            # an AI officer is putting the cuffs on us
 var _grab_seen := -100.0
+var rest := {}                # the bench, chair, sofa or bed we're sitting or lying on
 
 
 func _ready() -> void:
@@ -122,6 +123,9 @@ func _physics_process(delta: float) -> void:
 			rw.loaded = mini(rw.clip, rw.ammo)
 	if regen_wait <= 0.0 and health < 100.0:
 		health = minf(100.0, health + 4.0 * delta)
+	if not rest.is_empty():
+		_resting(delta)
+		return
 
 	var yaw: float = Game.cam_rig.yaw
 	var input := Input.get_vector("left", "right", "forward", "back")
@@ -342,6 +346,9 @@ func hint() -> String:
 		return Game.story.lobby_hint() if Game.story else ""
 	if hands_up:
 		return "Hands up: waiting for a cop to cuff you     X  put them down"
+	if not rest.is_empty():
+		var st: String = Game.story.hint() if Game.story else ""
+		return "E  get up" + ("     " + st if st != "" else "")
 	var t: String = Game.story.hint() if Game.story else ""
 	var s := _store_here()
 	if t != "" or Net.my_team == "cop":
@@ -350,6 +357,10 @@ func hint() -> String:
 		t = s.hint()
 	elif _npc_in_front():
 		t = "E  rob this person"
+	if not "E  " in t:
+		var seat_here := _seat_here()
+		if not seat_here.is_empty():
+			t = ("E  lie down" if seat_here.lie else "E  sit down") + ("     " + t if t != "" else "")
 	var v := _nearest_vehicle()
 	if v and not "F " in t:
 		t += ("     " if t != "" else "") + "F  get in"
@@ -395,11 +406,68 @@ func _nearest_vehicle() -> Node3D:
 func _interact() -> void:
 	if Game.story and Game.story.interact():
 		return
-	if Net.my_team == "cop":
+	if Net.my_team != "cop":
+		var n := _npc_in_front()
+		if n:
+			n.rob(self)
+			return
+	var s := _seat_here()
+	if not s.is_empty():
+		sit_down(s)
+
+
+# ---------------------------------------------------------------- sitting and lying down
+
+## A bench, chair, sofa or bed within reach (empty if none).
+func _seat_here() -> Dictionary:
+	if not is_on_floor() or Game.city == null:
+		return {}
+	return Game.city.seat_near(global_position)
+
+
+func sit_down(s: Dictionary) -> void:
+	rest = s
+	velocity = Vector3.ZERO
+	global_position = s.p
+	model.rotation.y = s.yaw
+	model.aiming = false
+	model.set_rest(s)
+	model.set_gun(false)
+	aiming = false
+
+
+## Stand up in front of the seat (or at the foot of the bed).
+func get_up() -> void:
+	if rest.is_empty():
 		return
-	var n := _npc_in_front()
-	if n:
-		n.rob(self)
+	var s := rest
+	rest = {}
+	model.set_rest({})
+	model.set_gun(true)
+	var out: Vector3
+	if s.lie:
+		out = Vector3(0, 0, -0.85).rotated(Vector3.UP, s.yaw)
+	else:
+		out = Vector3(0, 0, -0.95).rotated(Vector3.UP, s.yaw)
+	global_position = s.p + out + Vector3.UP * 0.1
+	velocity = Vector3.ZERO
+
+
+## Sitting or lying: no walking, no shooting. E, Space, F or a step gets us up;
+## 1 to 5 still work in a shop or at the stash.
+func _resting(delta: float) -> void:
+	velocity = Vector3.ZERO
+	global_position = rest.p
+	model.rotation.y = rest.yaw
+	model.animate(0.0, delta)
+	aiming = false
+	for i in 5:
+		if Input.is_action_just_pressed("w%d" % (i + 1)) and Game.story:
+			Game.story.menu_key(i)
+	var input := Input.get_vector("left", "right", "forward", "back")
+	if Input.is_action_just_pressed("interact") or Input.is_action_just_pressed("jump") \
+			or Input.is_action_just_pressed("vehicle") or input.length() > 0.5:
+		get_up()
 
 
 func _try_enter() -> void:
@@ -462,6 +530,7 @@ func take_damage(amount: float, src: Node, _pos = null) -> void:
 		return
 	if blast_shield or seat or jailed:
 		return
+	get_up()
 	if Game.story:
 		amount *= Game.story.estate.damage_mult()
 	if src != null and (src.get("is_cop") == true or (src.get("police") == true and src.get("driver") == "police")):
@@ -482,6 +551,7 @@ func take_damage(amount: float, src: Node, _pos = null) -> void:
 func die() -> void:
 	if dead:
 		return
+	get_up()
 	dead = true
 	health = 0.0
 	if vehicle and is_instance_valid(vehicle):
@@ -563,6 +633,7 @@ func _lose_everything() -> void:
 func set_cuffed(on: bool, cop := 0) -> void:
 	if dead or on == cuffed:
 		return
+	get_up()
 	cuffed = on
 	cuffed_by = cop
 	_loose_t = 0.0
@@ -648,6 +719,7 @@ func booked() -> void:
 
 ## Off to the interrogation room (the cop booked us): everything is gone.
 func to_jail(at: Vector3) -> void:
+	get_up()
 	if vehicle:
 		exit_vehicle()
 	seat = null
@@ -685,6 +757,7 @@ func out_of_jail() -> void:
 func police_grab(delta: float) -> void:
 	if dead or vehicle or jailed or cuffed:
 		return
+	get_up()
 	if Game.now() - _grab_seen > 0.3:
 		Game.say("POLICE! You're under arrest!")
 	_grab_seen = Game.now()

@@ -16,6 +16,7 @@ var dead := false
 var health := 100.0
 var hands_up := false
 var cuffed := false
+var resting := false          # sitting or lying down somewhere
 var passenger := false        # riding in the back of a car (vkey "p:...")
 var model: Node3D
 var shape: CollisionShape3D
@@ -108,6 +109,10 @@ func net_update(pos: Vector3, yaw: float, spd: float, flags: int, key: String, h
 	cuffed = (flags & 1024) != 0
 	model.hands_up = hands_up
 	model.cuffed = cuffed
+	var r := (flags & 2048) != 0
+	if r != resting:
+		resting = r
+		model.set_rest(Game.city.seat_at(pos) if r else {})
 	health = hp
 	vkey = key
 	passenger = key.begins_with("p:")

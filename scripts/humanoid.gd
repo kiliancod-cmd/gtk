@@ -35,6 +35,7 @@ var punch_t := 0.0            # > 0 while throwing a punch
 var _gun_on := false
 var _last_sin := 0.0
 var aiming := false
+var rest := ""                # "" standing, "sit" or "lie" (on a bench, chair, sofa or bed)
 
 
 func build(shirt: Color, pants: Color, skin: Color, hair: Color, hat := Color(0, 0, 0, 0), mask := Color(0, 0, 0, 0), badge := false) -> void:
@@ -135,6 +136,21 @@ func set_weapon(id: String) -> void:
 
 
 func animate(speed: float, delta: float) -> void:
+	if rest == "sit":
+		# Thighs forward, hands on the knees
+		leg_l.rotation = leg_l.rotation.lerp(Vector3(1.25, 0, 0.05), 0.3)
+		leg_r.rotation = leg_r.rotation.lerp(Vector3(1.25, 0, -0.05), 0.3)
+		arm_l.rotation = arm_l.rotation.lerp(Vector3(0.5, 0, 0.12), 0.3)
+		arm_r.rotation = arm_r.rotation.lerp(Vector3(0.5, 0, -0.12), 0.3)
+		body.position.y = 0.9
+		return
+	if rest == "lie":
+		leg_l.rotation = leg_l.rotation.lerp(Vector3(0, 0, 0.04), 0.3)
+		leg_r.rotation = leg_r.rotation.lerp(Vector3(0, 0, -0.04), 0.3)
+		arm_l.rotation = arm_l.rotation.lerp(Vector3(0, 0, 0.15), 0.3)
+		arm_r.rotation = arm_r.rotation.lerp(Vector3(0, 0, -0.15), 0.3)
+		body.position.y = 0.9
+		return
 	t += delta * (2.0 + speed * 1.6)
 	var amt := clampf(speed / 5.0, 0.0, 1.0) * 0.8
 	var raw := sin(t)
@@ -167,6 +183,23 @@ func animate(speed: float, delta: float) -> void:
 	else:
 		arm_r.rotation = Vector3(s * 0.8, 0, 0)
 	body.position.y = 0.9 + absf(sin(t)) * amt * 0.05
+
+
+## Sit or lie down on seat s (see city.gd _seat), or stand up again (empty).
+## Lying down, the whole body tips back so the head points along +z.
+func set_rest(s: Dictionary) -> void:
+	if s.is_empty():
+		rest = ""
+		position = Vector3.ZERO
+		rotation.x = 0.0
+		return
+	rest = "lie" if s.lie else "sit"
+	if s.lie:
+		position = Vector3(0, s.h + 0.15, 0)
+		rotation.x = PI / 2
+	else:
+		position = Vector3(0, s.h - 0.9, 0)
+		rotation.x = 0.0
 
 
 # ---------------------------------------------------------------- dismemberment

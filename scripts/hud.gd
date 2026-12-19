@@ -37,7 +37,7 @@ const KEYS := [
 	[
 		["ON FOOT", [["W A S D", "move"], ["Shift", "sprint"], ["Space", "jump"], ["Mouse", "look and aim"],
 			["Left click", "shoot / punch (hold for the AR-15)"], ["Right click", "aim"], ["1 to 5, wheel", "switch weapons"],
-			["F", "get in / out of a car, plane, jet or tank"]]],
+			["F", "get in / out of a car, plane, jet or tank"], ["E at a seat or bed", "sit or lie down (E or a step: get up)"]]],
 		["CARS", [["W / S", "gas / brake, hold S to reverse"], ["A / D", "steer"], ["Space", "handbrake"], ["F", "get out"]]],
 		["PLANES AND JETS", [["Shift / Ctrl", "more / less power"], ["S / W", "nose up / nose down"], ["A / D", "bank left / right"],
 			["Q / E", "rudder"], ["Arrow up / down", "nose down / up too"], ["Mouse", "look around"],
@@ -199,8 +199,10 @@ func _ready() -> void:
 
 	prompt_l = _label(root, 26, Color(1, 1, 0.85))
 	prompt_l.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_place(prompt_l, Vector2(-400, -140), Vector2(800, 40))
+	_place(prompt_l, Vector2(-520, -180), Vector2(1040, 80))
 	prompt_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	prompt_l.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	prompt_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART   # long prompts wrap upwards
 
 	online_l = _label(root, 20, Color(0.85, 0.95, 1.0))
 	online_l.set_anchors_preset(Control.PRESET_CENTER_TOP)

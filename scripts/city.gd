@@ -84,6 +84,8 @@ var station_door := Vector3.ZERO
 var plane_shop_spots: Array = []   # where a plane you buy is parked, nose to the runway
 var dealer_posts: Array = []       # [position, yaw] of the street drug dealers
 var landmarks: Array = []          # {kind, pos, name}: what the maps show
+var seats: Array = []              # {p, yaw, h, lie}: benches, chairs, sofas and beds you can use
+var _seat_grid := {}               # the same seats, by 16 m square
 
 
 func generate(seed_value: int) -> void:
@@ -697,6 +699,8 @@ func _trunk(size: Vector3, pos: Vector3, c: Color, solid: bool) -> void:
 
 func _bench(p: Vector3, yaw: float) -> void:
 	var wood := Color(0.55, 0.38, 0.22)
+	for s in [-0.45, 0.45]:
+		_seat(p + Vector3(s, 0, 0).rotated(Vector3.UP, yaw), yaw, 0.5)
 	_deco(Vector3(1.8, 0.1, 0.5), p + Vector3(0, 0.45, 0), wood, false, yaw)
 	_deco(Vector3(1.8, 0.4, 0.08), p + Vector3(0, 0.75, 0) + Vector3(0, 0, 0.22).rotated(Vector3.UP, yaw), wood, false, yaw)
 	for s in [-0.75, 0.75]:
@@ -1297,10 +1301,75 @@ func _property(x0: float, z0: float, w: float, i: int) -> void:
 	properties[i] = ({"name": spec[0], "price": spec[2], "rect": rect, "door": door, "sign": tag})
 
 
+# ---------------------------------------------------------------- seats
+
+## Somewhere to sit or lie down. Sitting, p is the floor under your hips;
+## lying down, it's the floor at your feet and your head points along +z
+## turned by yaw. h is how high the seat (or mattress) is above p.
+func _seat(p: Vector3, yaw: float, h: float, lie := false) -> void:
+	var s := {"p": p, "yaw": yaw, "h": h, "lie": lie}
+	seats.append(s)
+	var k := Vector2i(floori(p.x / 16.0), floori(p.z / 16.0))
+	if not _seat_grid.has(k):
+		_seat_grid[k] = []
+	_seat_grid[k].append(s)
+
+
+## The nearest seat within reach of pos that nobody is using (empty if none).
+func seat_near(pos: Vector3, reach := 1.5) -> Dictionary:
+	var best := {}
+	var bd := reach * reach
+	var k0 := Vector2i(floori(pos.x / 16.0), floori(pos.z / 16.0))
+	for dx in [-1, 0, 1]:
+		for dz in [-1, 0, 1]:
+			for s in _seat_grid.get(k0 + Vector2i(dx, dz), []):
+				var sp: Vector3 = s.p
+				if absf(sp.y - pos.y) > 1.2:
+					continue
+				var d := Vector2(sp.x - pos.x, sp.z - pos.z).length_squared()
+				if d < bd and not _seat_taken(sp):
+					bd = d
+					best = s
+	return best
+
+
+## The seat someone is using at pos (for showing other players sitting).
+func seat_at(pos: Vector3) -> Dictionary:
+	var k0 := Vector2i(floori(pos.x / 16.0), floori(pos.z / 16.0))
+	for dx in [-1, 0, 1]:
+		for dz in [-1, 0, 1]:
+			for s in _seat_grid.get(k0 + Vector2i(dx, dz), []):
+				if (s.p as Vector3).distance_to(pos) < 0.3:
+					return s
+	return {}
+
+
+func _seat_taken(sp: Vector3) -> bool:
+	for id in Net.puppets:
+		var pup = Net.puppets[id]
+		if is_instance_valid(pup) and pup.resting and pup.global_position.distance_to(sp) < 0.4:
+			return true
+	return false
+
+
+## A chair facing yaw (yaw 0: facing -z), with a back. You can sit on it.
+func _chair(p: Vector3, yaw: float, c: Color, h := 0.48) -> void:
+	var f := Vector3(0, 0, -1).rotated(Vector3.UP, yaw)
+	var side := Vector3(1, 0, 0).rotated(Vector3.UP, yaw)
+	_deco(Vector3(0.5, 0.07, 0.5), p + Vector3(0, h - 0.035, 0), c, false, yaw)
+	_deco(Vector3(0.5, 0.55, 0.06), p - f * 0.22 + Vector3(0, h + 0.27, 0), c, false, yaw)
+	for a in [-1.0, 1.0]:
+		for b in [-1.0, 1.0]:
+			_deco(Vector3(0.05, h - 0.07, 0.05), p + side * a * 0.2 + f * b * 0.2 + Vector3(0, (h - 0.07) * 0.5, 0), c.darkened(0.3))
+	_seat(p, yaw, h)
+
+
 ## A sofa centred on p, its back away from where it faces (yaw 0: facing -z).
 func _sofa(p: Vector3, len: float, yaw: float, c: Color) -> void:
 	var f := Vector3(0, 0, -1).rotated(Vector3.UP, yaw)
 	var side := Vector3(1, 0, 0).rotated(Vector3.UP, yaw)
+	for k in int(len / 0.9):
+		_seat(p + side * (-len * 0.5 + 0.5 + k * 0.9) - f * 0.08, yaw, 0.56)
 	var turned := absf(sin(yaw)) > 0.5
 	_solid(Vector3(0.9, 0.45, len) if turned else Vector3(len, 0.45, 0.9), p + Vector3(0, 0.22, 0), c)
 	_deco(Vector3(len, 0.6, 0.25), p - f * 0.4 + Vector3(0, 0.7, 0), c.darkened(0.15), false, yaw)
@@ -1373,11 +1442,13 @@ func _shack(x0: float, z0: float, _w: float) -> Array:
 		_solid(Vector3(0.18, 2.6, 0.18), Vector3(mid + s * 5.5, 1.3, za - 2.4), Color(0.4, 0.3, 0.2))
 	_deco(Vector3(xb - xa + 0.4, 0.15, 2.9), Vector3(mid, 2.68, za - 1.35), Color(0.5, 0.42, 0.35))
 	_solid(Vector3(0.9, 0.5, 0.8), Vector3(mid - 3.6, 0.45, za - 1.2), Color(0.45, 0.5, 0.3))
+	_seat(Vector3(mid - 3.6, 0, za - 1.3), 0.0, 0.7)
 	_deco(Vector3(0.9, 0.7, 0.2), Vector3(mid - 3.6, 0.95, za - 0.85), Color(0.4, 0.45, 0.27))
 	_solid(Vector3(0.6, 0.5, 0.6), Vector3(mid + 3.4, 0.45, za - 1.2), Color(0.55, 0.42, 0.25))
 	_deco(Vector3(0.12, 0.3, 0.12), Vector3(mid + 3.3, 0.85, za - 1.2), Color(0.35, 0.55, 0.3))
 	# Inside, west: a mattress on the floor behind a hanging sheet
 	_deco(Vector3(1.6, 0.28, 2.2), Vector3(xa + 1.2, 0.14, zb - 1.5), Color(0.75, 0.72, 0.62))
+	_seat(Vector3(xa + 1.2, 0, zb - 2.3), 0.0, 0.3, true)
 	_deco(Vector3(0.7, 0.15, 0.4), Vector3(xa + 1.2, 0.35, zb - 0.6), Color(0.9, 0.9, 0.85))
 	_deco(Vector3(1.4, 0.06, 1.2), Vector3(xa + 1.3, 0.31, zb - 1.8), Color(0.55, 0.25, 0.25))
 	_deco(Vector3(0.5, 0.5, 0.5), Vector3(xa + 0.5, 0.25, zb - 3.0), Color(0.55, 0.42, 0.25))
@@ -1388,6 +1459,8 @@ func _shack(x0: float, z0: float, _w: float) -> Array:
 	_sofa(Vector3(mid - 0.5, 0, zb - 1.0), 2.4, 0.0, Color(0.42, 0.45, 0.3))
 	_solid(Vector3(1.2, 0.6, 1.2), Vector3(mid - 0.5, 0.3, za + 4.6), Color(0.55, 0.4, 0.25))
 	_stash(Vector3(mid - 0.5, 0.6, za + 4.6))
+	_chair(Vector3(mid - 1.6, 0, za + 4.6), -PI / 2, Color(0.5, 0.36, 0.22))
+	_chair(Vector3(mid + 0.6, 0, za + 4.6), PI / 2, Color(0.3, 0.45, 0.55))
 	_solid(Vector3(0.8, 0.6, 0.6), Vector3(mid - 0.5, 0.3, za + 1.0), Color(0.55, 0.42, 0.25))
 	_deco(Vector3(0.8, 0.6, 0.6), Vector3(mid - 0.5, 0.9, za + 1.0), Color(0.3, 0.3, 0.3))
 	_deco(Vector3(0.6, 0.45, 0.02), Vector3(mid - 0.5, 0.92, za + 1.31), Color(0.55, 0.75, 0.6), true)
@@ -1494,7 +1567,7 @@ func _loft(x0: float, z0: float, w: float) -> Array:
 			_deco(Vector3(0.06, 0.07, 2.8), Vector3(side, 3.4, za + 2.5 + k * 3.4), steel)
 	# Living corner (front west): L-sofa, rug, coffee table with the stash, a big TV
 	_deco(Vector3(5.0, 0.03, 4.0), Vector3(xa + 4.0, 0.075, za + 4.5), Color(0.82, 0.78, 0.7))
-	_sofa(Vector3(xa + 5.6, 0, za + 4.5), 3.2, -PI / 2, Color(0.25, 0.2, 0.18))
+	_sofa(Vector3(xa + 5.6, 0, za + 4.5), 3.2, PI / 2, Color(0.25, 0.2, 0.18))
 	_sofa(Vector3(xa + 3.6, 0, za + 6.6), 2.4, 0.0, Color(0.25, 0.2, 0.18))
 	_solid(Vector3(1.4, 0.4, 0.9), Vector3(xa + 3.8, 0.2, za + 4.5), Color(0.15, 0.12, 0.1))
 	_stash(Vector3(xa + 3.8, 0.4, za + 4.5))
@@ -1513,6 +1586,7 @@ func _loft(x0: float, z0: float, w: float) -> Array:
 	_deco(Vector3(3.3, 0.05, 1.3), Vector3(xa + 4.5, 0.97, zb - 3.4), Color(0.9, 0.9, 0.88))
 	for k in 3:
 		_deco(Vector3(0.4, 0.75, 0.4), Vector3(xa + 3.3 + k * 1.2, 0.38, zb - 4.4), Color(0.75, 0.55, 0.25))
+		_seat(Vector3(xa + 3.3 + k * 1.2, 0, zb - 4.4), PI, 0.75)
 		_deco(Vector3(0.03, 1.8, 0.03), Vector3(xa + 3.3 + k * 1.2, h - 1.3, zb - 3.4), steel)
 		_deco(Vector3(0.35, 0.3, 0.35), Vector3(xa + 3.3 + k * 1.2, h - 2.3, zb - 3.4), Color(1, 0.85, 0.55), true)
 	# Pool table (front east)
@@ -1535,6 +1609,7 @@ func _loft(x0: float, z0: float, w: float) -> Array:
 			_deco(Vector3(0.1, 0.32, 0.1), Vector3(xb - 5.9 + k * 0.42, 2.0 + row * 0.6, za + 0.38), bottle[(k + row) % 5], true)
 	for k in 3:
 		_deco(Vector3(0.4, 0.8, 0.4), Vector3(xb - 5.0 + k * 1.4, 0.4, za + 2.4), Color(0.2, 0.2, 0.22))
+		_seat(Vector3(xb - 5.0 + k * 1.4, 0, za + 2.4), 0.0, 0.8)
 	var neon := _sign("LOFT", Vector3(xb - 3.6, 3.6, za + 0.25), 0.0, 120, Color(1.0, 0.3, 0.75), 0.02)
 	neon.outline_modulate = Color(0.6, 0.0, 0.4)
 	# Sleeping deck (back east) up a flight of steps, turntables underneath
@@ -1542,6 +1617,8 @@ func _loft(x0: float, z0: float, w: float) -> Array:
 	_solid(Vector3(0.25, 2.85, 0.25), Vector3(xb - 6.0, 1.42, zb - 4.0), steel)
 	_deco(Vector3(4.6, 0.9, 0.06), Vector3(xb - 3.9, 3.6, zb - 4.2), steel)
 	_deco(Vector3(2.2, 0.4, 2.4), Vector3(xb - 3.0, 3.35, zb - 1.6), Color(0.9, 0.9, 0.92))
+	for s in [-0.5, 0.5]:
+		_seat(Vector3(xb - 3.0 + s, 3.15, zb - 2.4), 0.0, 0.45, true)
 	_deco(Vector3(2.2, 0.2, 1.6), Vector3(xb - 3.0, 3.6, zb - 1.9), Color(0.2, 0.25, 0.4))
 	for k in 8:
 		_solid(Vector3(1.2, (k + 1) * 0.375, 0.5), Vector3(xb - 0.8, (k + 1) * 0.1875, zb - 8.2 + 0.25 + k * 0.5), Color(0.35, 0.25, 0.18))
@@ -1585,21 +1662,22 @@ func _villa(x0: float, z0: float, w: float) -> Array:
 	# Living room (front west): white L-sofa, glass table with the stash, fireplace, art
 	_deco(Vector3(5.0, 0.03, 3.6), Vector3(xa + 4.5, 0.075, za + 3.5), Color(0.55, 0.6, 0.65))
 	_sofa(Vector3(xa + 4.5, 0, za + 5.6), 3.6, 0.0, Color(0.93, 0.93, 0.9))
-	_sofa(Vector3(xa + 7.0, 0, za + 3.4), 2.2, -PI / 2, Color(0.93, 0.93, 0.9))
+	_sofa(Vector3(xa + 7.0, 0, za + 3.4), 2.2, PI / 2, Color(0.93, 0.93, 0.9))
 	_solid(Vector3(1.6, 0.4, 0.9), Vector3(xa + 4.5, 0.2, za + 3.6), Color(0.7, 0.85, 0.9))
 	_stash(Vector3(xa + 4.5, 0.4, za + 3.6))
 	_solid(Vector3(0.6, 1.4, 2.4), Vector3(xa + 0.5, 0.7, za + 3.6), Color(0.6, 0.58, 0.55))
 	_deco(Vector3(0.1, 0.55, 1.4), Vector3(xa + 0.82, 0.5, za + 3.6), Color(1.0, 0.5, 0.15), true)
 	_deco(Vector3(0.3, 2.8, 1.2), Vector3(xa + 0.35, 2.8, za + 3.6), Color(0.6, 0.58, 0.55))
 	_picture(Vector3(xa + 0.24, 2.6, za + 1.2), PI / 2, Vector2(1.4, 1.0), Color(0.2, 0.45, 0.8))
-	_tv(Vector3(mid - 1.3, 1.7, za + 0.3), PI, 2.2)
+	_solid(Vector3(2.6, 0.5, 0.45), Vector3(xa + 4.5, 0.25, za + 0.45), wood)
+	_tv(Vector3(xa + 4.5, 1.35, za + 0.35), 0.0, 2.2)
 	_plant(Vector3(xa + 0.8, 0, za + 6.2), 1.4)
 	# Dining (front east): a table for six under a chandelier, a sideboard
 	var dt := Vector3(xb - 5.0, 0, za + 3.6)
 	_solid(Vector3(3.0, 0.78, 1.3), dt + Vector3(0, 0.39, 0), wood)
 	for k in 3:
 		for s in [-1.0, 1.0]:
-			_deco(Vector3(0.5, 0.95, 0.5), dt + Vector3(-1.0 + k, 0.48, s * 1.05), Color(0.85, 0.82, 0.75))
+			_chair(dt + Vector3(-1.0 + k, 0, s * 1.0), 0.0 if s > 0.0 else PI, Color(0.85, 0.82, 0.75))
 	for k in 3:
 		_deco(Vector3(0.2, 0.25, 0.2), dt + Vector3(-1.0 + k, 0.9, 0), Color(0.95, 0.95, 1.0))
 	_deco(Vector3(1.2, 0.25, 0.5), dt + Vector3(0, h - 0.9, 0), Color(1, 0.9, 0.6), true)
@@ -1611,6 +1689,8 @@ func _villa(x0: float, z0: float, w: float) -> Array:
 	var bed := Vector3(xa + 3.5, 0, zb - 1.6)
 	_solid(Vector3(2.4, 0.55, 2.6), bed + Vector3(0, 0.27, 0), Color(0.3, 0.22, 0.16))
 	_deco(Vector3(2.3, 0.25, 2.4), bed + Vector3(0, 0.65, -0.05), Color(0.97, 0.97, 0.97))
+	for s in [-0.55, 0.55]:
+		_seat(bed + Vector3(s, 0, -0.75), 0.0, 0.8, true)
 	_deco(Vector3(2.3, 0.12, 1.4), bed + Vector3(0, 0.8, -0.5), Color(0.75, 0.2, 0.25))
 	_deco(Vector3(2.6, 1.3, 0.15), bed + Vector3(0, 0.9, 1.25), Color(0.3, 0.22, 0.16))
 	for s in [-1.0, 1.0]:
@@ -1638,6 +1718,7 @@ func _villa(x0: float, z0: float, w: float) -> Array:
 	for k in 3:
 		var lp := Vector3(x0 + 5.0 + k * 2.2, 0, z0 + 17.6)
 		_deco(Vector3(0.8, 0.3, 1.9), lp + Vector3(0, 0.25, 0), Color(0.95, 0.95, 0.95))
+		_seat(lp + Vector3(0, 0, -0.95), 0.0, 0.45, true)
 		_deco(Vector3(0.8, 0.5, 0.15), lp + Vector3(0, 0.55, 0.85), Color(0.95, 0.95, 0.95))
 		_deco(Vector3(0.7, 0.06, 1.6), lp + Vector3(0, 0.42, -0.05), [Color(0.95, 0.5, 0.2), Color(0.2, 0.6, 0.85), Color(0.95, 0.85, 0.3)][k])
 	for s in [0.0, 1.0]:
