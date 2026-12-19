@@ -120,7 +120,7 @@ func _clerk_ok() -> bool:
 
 ## Text for the on-screen prompt while the player is inside.
 func hint() -> String:
-	if state == "holdup":
+	if state == "holdup" or Net.my_team == "cop":
 		return ""
 	if not _clerk_ok():
 		return ""
@@ -131,7 +131,7 @@ func hint() -> String:
 
 func _aimed_at_clerk() -> bool:
 	var p := Game.player
-	if not player_in or p.dead or p.vehicle or not p.aiming or not _clerk_ok():
+	if not player_in or p.dead or p.vehicle or not p.aiming or not _clerk_ok() or Net.my_team == "cop":
 		return false
 	var cam: Camera3D = Game.cam_rig.cam
 	var to: Vector3 = clerk.global_position + Vector3.UP * 1.2 - cam.global_position

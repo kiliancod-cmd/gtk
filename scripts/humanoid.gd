@@ -3,6 +3,7 @@ extends Node3D
 ## Faces -Z. Feet at y = 0, about 1.8 m tall.
 ## The head, arms and legs can be knocked off (see detach()).
 
+const Weapons = preload("res://scripts/weapons.gd")
 const BLOOD := Color(0.55, 0.02, 0.03)
 # Collision box of each loose part, in the part's own space: size, centre
 const PART_BOX := {
@@ -20,6 +21,9 @@ var arm_r: Node3D
 var leg_l: Node3D
 var leg_r: Node3D
 var gun: Node3D
+var gun_id := ""
+var gun_model: MeshInstance3D
+var two_hand := false
 var parts := {}
 var gone := {}
 var t := 0.0
@@ -30,7 +34,7 @@ var _last_sin := 0.0
 var aiming := false
 
 
-func build(shirt: Color, pants: Color, skin: Color, hair: Color, hat := Color(0, 0, 0, 0)) -> void:
+func build(shirt: Color, pants: Color, skin: Color, hair: Color, hat := Color(0, 0, 0, 0), mask := Color(0, 0, 0, 0), badge := false) -> void:
 	body = Node3D.new()
 	body.position.y = 0.9
 	add_child(body)
@@ -43,20 +47,43 @@ func build(shirt: Color, pants: Color, skin: Color, hair: Color, hat := Color(0,
 	Game.box(Vector3(0.32, 0.1, 0.32), Vector3(0, 0.35, 0.01), hair, head)
 	Game.box(Vector3(0.06, 0.05, 0.02), Vector3(-0.07, 0.2, -0.155), Color(0.1, 0.1, 0.1), head)
 	Game.box(Vector3(0.06, 0.05, 0.02), Vector3(0.07, 0.2, -0.155), Color(0.1, 0.1, 0.1), head)
+	if mask.a > 0.0:
+		# Balaclava: covers the head, with a slit for the eyes
+		Game.box(Vector3(0.33, 0.37, 0.33), Vector3(0, 0.2, 0), mask, head)
+		Game.box(Vector3(0.24, 0.07, 0.02), Vector3(0, 0.2, -0.168), skin, head)
+		Game.box(Vector3(0.06, 0.05, 0.02), Vector3(-0.07, 0.2, -0.174), Color(0.1, 0.1, 0.1), head)
+		Game.box(Vector3(0.06, 0.05, 0.02), Vector3(0.07, 0.2, -0.174), Color(0.1, 0.1, 0.1), head)
 	if hat.a > 0.0:
 		Game.box(Vector3(0.34, 0.12, 0.34), Vector3(0, 0.4, 0), hat, head)
 		Game.box(Vector3(0.34, 0.04, 0.16), Vector3(0, 0.35, -0.22), hat, head)
+		if badge:
+			Game.box(Vector3(0.07, 0.06, 0.02), Vector3(0, 0.42, -0.175), Color(0.95, 0.78, 0.25), head)
+	if badge:
+		# Badge, belt and radio
+		Game.box(Vector3(0.08, 0.09, 0.02), Vector3(-0.13, 0.45, -0.15), Color(0.95, 0.78, 0.25), body)
+		Game.box(Vector3(0.52, 0.07, 0.3), Vector3(0, 0.02, 0), Color(0.08, 0.08, 0.08), body)
+		Game.box(Vector3(0.06, 0.1, 0.04), Vector3(0.13, 0.48, -0.15), Color(0.1, 0.1, 0.1), body)
 	arm_l = _limb(Vector3(-0.33, 1.45, 0), Vector3(0.15, 0.6, 0.15), shirt, skin)
 	arm_r = _limb(Vector3(0.33, 1.45, 0), Vector3(0.15, 0.6, 0.15), shirt, skin)
 	leg_l = _limb(Vector3(-0.13, 0.9, 0), Vector3(0.2, 0.9, 0.22), pants, Color(0.15, 0.12, 0.1))
 	leg_r = _limb(Vector3(0.13, 0.9, 0), Vector3(0.2, 0.9, 0.22), pants, Color(0.15, 0.12, 0.1))
+	# The gun sits in the right hand; its barrel points along the arm
 	gun = Node3D.new()
-	gun.position = Vector3(0, -0.62, -0.08)
+	gun.position = Vector3(0, -0.56, -0.02)
+	gun.rotation.x = -PI / 2
 	arm_r.add_child(gun)
-	Game.box(Vector3(0.08, 0.14, 0.32), Vector3(0, 0, -0.1), Color(0.12, 0.12, 0.13), gun)
 	gun.visible = false
 	parts = {"head": head, "arm_l": arm_l, "arm_r": arm_r, "leg_l": leg_l, "leg_r": leg_r}
 	_draw_range(self, 140.0)
+
+
+## Dress for a team: cops in navy with cap and badge, robbers in a balaclava
+## and a shirt of their own colour.
+func build_team(team: String, colour: Color) -> void:
+	if team == "cop":
+		build(Color(0.17, 0.24, 0.42), Color(0.1, 0.12, 0.2), Color(0.93, 0.74, 0.58), Color(0.22, 0.13, 0.08), Color(0.1, 0.13, 0.26), Color(0, 0, 0, 0), true)
+	else:
+		build(colour, Color(0.16, 0.17, 0.2), Color(0.93, 0.74, 0.58), Color(0.22, 0.13, 0.08), Color(0, 0, 0, 0), Color(0.08, 0.08, 0.09))
 
 
 ## Don't draw people further away than this (they are tiny by then anyway).
@@ -77,7 +104,23 @@ func _limb(pivot: Vector3, size: Vector3, c: Color, end_c: Color) -> Node3D:
 
 
 func set_gun(on: bool) -> void:
+	if on and gun_id == "":
+		set_weapon("glock")
 	gun.visible = on
+
+
+## Hold this gun (see weapons.gd).
+func set_weapon(id: String) -> void:
+	if id == gun_id:
+		return
+	gun_id = id
+	if gun_model:
+		gun_model.queue_free()
+	gun_model = Weapons.model(id)
+	gun_model.visibility_range_end = 60.0
+	gun_model.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	gun.add_child(gun_model)
+	two_hand = Weapons.STATS[id].two_hand
 
 
 func animate(speed: float, delta: float) -> void:
@@ -94,7 +137,11 @@ func animate(speed: float, delta: float) -> void:
 		arm_l.rotation = arm_l.rotation.lerp(Vector3(PI * 0.95, 0, 0.2), 0.2)
 		arm_r.rotation = arm_r.rotation.lerp(Vector3(PI * 0.95, 0, -0.2), 0.2)
 		return
-	arm_l.rotation = Vector3(-s * 0.8, 0, 0)
+	if aiming and two_hand and gun.visible:
+		# Support hand reaches across to the front of a long gun
+		arm_l.rotation = arm_l.rotation.lerp(Vector3(PI / 2 - 0.05, 0, 0.62), 0.4)
+	else:
+		arm_l.rotation = Vector3(-s * 0.8, 0, 0)
 	if aiming:
 		arm_r.rotation = arm_r.rotation.lerp(Vector3(PI / 2, 0, 0), 0.4)
 	else:

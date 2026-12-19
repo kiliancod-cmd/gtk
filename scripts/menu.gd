@@ -1,15 +1,17 @@
 extends Control
-## Start menu: play alone, host an online game, or join one.
+## Start menu: pick a team, then play alone, host an online game, or join one.
 ##
 ## Skip the menu from the command line (handy for testing):
 ##   godot --path . -- host name=Alice
-##   godot --path . -- join=100.101.102.103 name=Bob
+##   godot --path . -- join=100.101.102.103 name=Bob team=cop
 
 const SETTINGS := "user://settings.cfg"
 
 var name_e: LineEdit
 var addr_e: LineEdit
 var status_l: Label
+var team_b := {}               # "robber" / "cop" -> its toggle button
+var team := "robber"
 var buttons: Array[Button] = []
 var _waiting := 0.0
 
@@ -33,14 +35,16 @@ func _build() -> void:
 	var box := VBoxContainer.new()
 	box.set_anchors_preset(Control.PRESET_CENTER)
 	box.custom_minimum_size = Vector2(620, 0)
-	box.position = Vector2(-310, -330)
+	box.position = Vector2(-310, -425)
 	box.add_theme_constant_override("separation", 14)
 	add_child(box)
 
 	var title := _label(box, 72, Color(1.0, 0.85, 0.3))
 	title.text = "CUBEBURG"
 	var sub := _label(box, 20, Color(0.8, 0.85, 0.95))
-	sub.text = "Online: up to 4 players. Uses Tailscale, or the same Wi-Fi."
+	sub.text = "Online: up to 6 players, 3 robbers against 3 cops. Uses Tailscale, or the same Wi-Fi."
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sub.custom_minimum_size.x = 620
 
 	_label(box, 20, Color.WHITE).text = "Your name"
 	name_e = LineEdit.new()
@@ -48,6 +52,32 @@ func _build() -> void:
 	name_e.placeholder_text = "Player"
 	name_e.add_theme_font_size_override("font_size", 24)
 	box.add_child(name_e)
+
+	_label(box, 20, Color.WHITE).text = "Your team"
+	var trow := HBoxContainer.new()
+	trow.add_theme_constant_override("separation", 10)
+	box.add_child(trow)
+	var group := ButtonGroup.new()
+	for t in [["robber", "Robbers", Color(1.0, 0.5, 0.4)], ["cop", "Cops", Color(0.5, 0.7, 1.0)]]:
+		var b := Button.new()
+		b.text = t[1]
+		b.toggle_mode = true
+		b.button_group = group
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size.y = 50
+		b.add_theme_font_size_override("font_size", 24)
+		b.add_theme_color_override("font_pressed_color", t[2])
+		b.add_theme_color_override("font_hover_pressed_color", t[2])
+		var id: String = t[0]
+		b.pressed.connect(func(): team = id)
+		trow.add_child(b)
+		team_b[id] = b
+	var tinfo := _label(box, 16, Color(0.7, 0.78, 0.9))
+	tinfo.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tinfo.custom_minimum_size.x = 620
+	tinfo.text = "Robbers: Glock, sawed-off shotgun, rocket launcher. Rob shops and people.\n" \
+		+ "Cops: Glock, pump shotgun, AR-15. Take out robbers to bust them and take their cash."
+	_set_team(team)
 
 	var solo := _button(box, "Play solo")
 	solo.pressed.connect(_solo)
@@ -103,6 +133,11 @@ func _button(parent: Node, text: String) -> Button:
 	return b
 
 
+func _set_team(t: String) -> void:
+	team = t if t == "cop" else "robber"
+	team_b[team].button_pressed = true
+
+
 func _player_name() -> String:
 	var n := name_e.text.strip_edges()
 	return n if n != "" else "Player"
@@ -111,12 +146,14 @@ func _player_name() -> String:
 func _solo() -> void:
 	_save_settings()
 	Net.leave()
+	Net.my_team = team
+	Net.team_switched = false
 	_play()
 
 
 func _host() -> void:
 	_save_settings()
-	var err := Net.host(_player_name())
+	var err := Net.host(_player_name(), team)
 	if err != "":
 		status_l.text = err
 		return
@@ -129,7 +166,7 @@ func _join() -> void:
 		status_l.text = "Type the host's address, like 100.101.102.103"
 		return
 	_save_settings()
-	var err := Net.join(a, _player_name())
+	var err := Net.join(a, _player_name(), team)
 	if err != "":
 		status_l.text = err
 		return
@@ -177,12 +214,14 @@ func _load_settings() -> void:
 	if cf.load(SETTINGS) == OK:
 		name_e.text = cf.get_value("player", "name", "")
 		addr_e.text = cf.get_value("player", "last_host", "")
+		_set_team(cf.get_value("player", "team", "robber"))
 
 
 func _save_settings() -> void:
 	var cf := ConfigFile.new()
 	cf.set_value("player", "name", name_e.text.strip_edges())
 	cf.set_value("player", "last_host", addr_e.text.strip_edges())
+	cf.set_value("player", "team", team)
 	cf.save(SETTINGS)
 
 
@@ -196,6 +235,8 @@ func _auto_start() -> void:
 			join_ip = a.substr(5)
 		elif a.begins_with("name="):
 			name_e.text = a.substr(5)
+		elif a.begins_with("team="):
+			_set_team(a.substr(5))
 	if host:
 		_host.call_deferred()
 	elif join_ip != "":

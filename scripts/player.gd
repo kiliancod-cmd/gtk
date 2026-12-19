@@ -1,7 +1,10 @@
 extends CharacterBody3D
 ## The player on foot: moving, shooting, robbing, getting in and out of vehicles.
+## Robbers carry a Glock, a sawed-off and a rocket launcher; cops a Glock, a
+## pump shotgun and an AR-15 (see weapons.gd). Cops don't rob anyone.
 
 const Humanoid = preload("res://scripts/humanoid.gd")
+const Weapons = preload("res://scripts/weapons.gd")
 
 var model: Node3D
 var shape: CollisionShape3D
@@ -15,11 +18,11 @@ var cooldown := 0.0
 var regen_wait := 0.0
 var fall_speed := 0.0
 var aiming := false
-var weapons := [
-	{"name": "Pistol", "dmg": 34.0, "rate": 0.3, "auto": false, "ammo": 150, "spread": 0.008, "kind": "hit"},
-	{"name": "Rifle", "dmg": 22.0, "rate": 0.09, "auto": true, "ammo": 600, "spread": 0.02, "kind": "hit"},
-	{"name": "Rocket launcher", "dmg": 140.0, "rate": 0.9, "auto": false, "ammo": 30, "spread": 0.0, "kind": "rocket"},
-]
+var blast_shield := false     # set while a teammate's explosion goes off
+var busted_loss := 0
+var _busted := false
+var reloading := 0.0
+var weapons: Array = []
 
 
 func _ready() -> void:
@@ -35,10 +38,12 @@ func _ready() -> void:
 	shape.shape = cap
 	shape.position.y = 0.9
 	add_child(shape)
+	weapons = Weapons.loadout(Net.my_team)
 	model = Humanoid.new()
 	add_child(model)
 	var shirt: Color = Net.SLOT_COLORS[Net.my_slot] if Net.active else Color(0.92, 0.32, 0.22)
-	model.build(shirt, Color(0.2, 0.24, 0.38), Color(0.93, 0.74, 0.58), Color(0.22, 0.13, 0.08))
+	model.build_team(Net.my_team, shirt)
+	model.set_weapon(weapons[0].id)
 	model.set_gun(true)
 	model.step.connect(_on_step)
 	chute = Node3D.new()
@@ -73,6 +78,11 @@ func _physics_process(delta: float) -> void:
 		return
 	cooldown -= delta
 	regen_wait -= delta
+	if reloading > 0.0:
+		reloading -= delta
+		if reloading <= 0.0:
+			var rw := weapon()
+			rw.loaded = mini(rw.clip, rw.ammo)
 	if regen_wait <= 0.0 and health < 100.0:
 		health = minf(100.0, health + 4.0 * delta)
 
@@ -109,10 +119,10 @@ func _physics_process(delta: float) -> void:
 
 	for i in 3:
 		if Input.is_action_just_pressed("w%d" % (i + 1)):
-			wi = i
+			_select(i)
 	var w := weapon()
 	var want_shot: bool = Input.is_action_pressed("shoot") if w.auto else Input.is_action_just_pressed("shoot")
-	if want_shot and cooldown <= 0.0 and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	if want_shot and cooldown <= 0.0 and reloading <= 0.0 and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		_shoot(w)
 	if Input.is_action_just_pressed("interact"):
 		_interact()
@@ -125,9 +135,21 @@ func _physics_process(delta: float) -> void:
 func _input(e: InputEvent) -> void:
 	if e is InputEventMouseButton and e.pressed and vehicle == null:
 		if e.button_index == MOUSE_BUTTON_WHEEL_UP:
-			wi = (wi + 2) % 3
+			_select((wi + weapons.size() - 1) % weapons.size())
 		elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			wi = (wi + 1) % 3
+			_select((wi + 1) % weapons.size())
+
+
+func _select(i: int) -> void:
+	if i == wi:
+		return
+	wi = i
+	reloading = 0.0
+	var w := weapon()
+	if w.clip > 0 and w.loaded == 0:
+		w.loaded = mini(w.clip, w.ammo)
+	model.set_weapon(w.id)
+	cooldown = maxf(cooldown, 0.25)
 
 
 func _shoot(w: Dictionary) -> void:
@@ -138,6 +160,12 @@ func _shoot(w: Dictionary) -> void:
 		return
 	w.ammo -= 1
 	cooldown = w.rate
+	if w.clip > 0:
+		w.loaded -= 1
+		if w.loaded <= 0:
+			# Break it open, two fresh shells
+			reloading = w.reload
+			get_tree().create_timer(0.35).timeout.connect(func(): Sfx.play("reload", global_position + Vector3.UP, -2.0, 1.0, 5.0))
 	var cam: Camera3D = Game.cam_rig.cam
 	var fwd := -cam.global_transform.basis.z
 	var from := cam.global_position
@@ -146,20 +174,27 @@ func _shoot(w: Dictionary) -> void:
 	var aim_pt: Vector3 = hit.position if hit else far
 	var muzzle := global_position + Vector3.UP * 1.4 + model.global_transform.basis.x * 0.35 + fwd * 0.5
 	var d := (aim_pt - muzzle).normalized()
-	var snd := "rocket" if w.kind == "rocket" else ("rifle" if w.name == "Rifle" else "pistol")
+	var snd: String = w.sound
 	if w.kind == "rocket":
 		Game.spawn_rocket(muzzle + d * 0.6, d, self)
 		Net.rocket(muzzle + d * 0.6, d, 70.0)
 	else:
-		d = (d + Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * w.spread).normalized()
-		var h := Game.ray(muzzle, muzzle + d * 300.0, [get_rid()])
-		var end: Vector3 = h.position if h else muzzle + d * 300.0
-		Game.tracer(muzzle, end)
-		Net.shot(muzzle, end, snd, not h.is_empty())
-		if h:
-			Game.bullet_hit(h, w.dmg, self)
-	Game.puff(muzzle, Color(1, 0.8, 0.3), 0.18, 0.06, true)
-	Sfx.play(snd, muzzle, 0.0, 1.0, 16.0)
+		# One ray per pellet (shotguns fire a spread of them); only the first carries the sound online
+		for k in w.pellets:
+			var pd: Vector3 = (d + Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * w.spread).normalized()
+			var h := Game.ray(muzzle, muzzle + pd * w.range, [get_rid()])
+			var end: Vector3 = h.position if h else muzzle + pd * w.range
+			if k % 2 == 0:
+				Game.tracer(muzzle, end)
+			Net.shot(muzzle, end, snd if k == 0 else "", not h.is_empty())
+			if h:
+				Game.bullet_hit(h, w.dmg, self)
+		if w.has("after"):
+			get_tree().create_timer(0.38).timeout.connect(func(): Sfx.play(w.after, global_position + Vector3.UP, -3.0, 1.0, 6.0))
+	Game.puff(muzzle, Color(1, 0.8, 0.3), 0.3 if w.pellets > 1 else 0.18, 0.06, true)
+	if w.pellets > 1:
+		Game.puff(muzzle + d * 0.4, Color(0.75, 0.72, 0.68, 0.6), 0.5, 0.5)
+	Sfx.play(snd, muzzle, 2.0 if w.pellets > 1 else 0.0, randf_range(0.96, 1.04), 16.0)
 	Game.alert(global_position, 35.0)
 	if Game.heat < 1.0:
 		Game.crime(0.1)
@@ -175,7 +210,9 @@ func hint() -> String:
 		return "F  get out"
 	var t := ""
 	var s := _store_here()
-	if s:
+	if Net.my_team == "cop":
+		pass   # cops don't rob
+	elif s:
 		t = s.hint()
 	elif _npc_in_front():
 		t = "E  rob this person"
@@ -222,6 +259,8 @@ func _nearest_vehicle() -> Node3D:
 
 
 func _interact() -> void:
+	if Net.my_team == "cop":
+		return
 	var n := _npc_in_front()
 	if n:
 		n.rob(self)
@@ -274,6 +313,8 @@ func take_damage(amount: float, src: Node, _pos = null) -> void:
 		return
 	if vehicle and src != vehicle:
 		return
+	if blast_shield:
+		return
 	health -= amount
 	regen_wait = 6.0
 	if Game.hud:
@@ -298,20 +339,31 @@ func die() -> void:
 	chute.visible = false
 	var tw := create_tween()
 	tw.tween_property(model, "rotation:x", PI / 2, 0.4)
-	Game.hud.big_text("FLATTENED", 3.5)
-	Net.report_death()
+	_busted = Net.my_team == "robber" and _killed_by_cop()
+	busted_loss = Net.report_death()
+	Game.hud.big_text("BUSTED" if _busted else "FLATTENED", 3.5)
 	await get_tree().create_timer(4.0).timeout
 	_respawn()
 
 
-## Where this player starts and wakes up (online players stand side by side).
+## Was the last hit from a cop player? (A broke robber is still busted.)
+func _killed_by_cop() -> bool:
+	return Net.active and Game.now() - Net.last_attack_t < 6.0 and Net.team_of(Net.last_attacker) == "cop"
+
+
+## Where this player starts and wakes up: robbers downtown, cops at the
+## other end of town (teammates stand side by side).
 static func spawn_point() -> Vector3:
 	var slot := Net.my_slot if Net.active else 0
-	return Game.city.corner_pos(Game.city.SPAWN) + Vector3(slot * 1.6, 0.2, 0)
+	var corner: Vector2i = Game.city.COP_SPAWN if Net.my_team == "cop" else Game.city.SPAWN
+	return Game.city.corner_pos(corner) + Vector3((slot % Net.TEAM_SIZE) * 1.6, 0.2, 0)
 
 
 func _respawn() -> void:
-	var lost := int(Game.money * 0.1)
+	var busted := _busted
+	var lost := busted_loss if busted else int(Game.money * 0.1)
+	busted_loss = 0
+	_busted = false
 	Game.money -= lost
 	Game.clear_heat()
 	for c in get_tree().get_nodes_in_group("cop"):
@@ -323,6 +375,11 @@ func _respawn() -> void:
 	dead = false
 	_show(true)
 	Game.cam_rig.follow(self, 4.5, 1.6)
+	reloading = 0.0
 	for w in weapons:
-		w.ammo = maxi(w.ammo, {"Pistol": 60, "Rifle": 200, "Rocket launcher": 10}[w.name])
-	Game.say("Patched up at the clinic. Medical bill: $%d" % lost)
+		w.ammo = maxi(w.ammo, w.refill)
+		w.loaded = mini(w.clip, w.ammo)
+	if busted:
+		Game.say("Busted! The cops took $%d" % lost)
+	else:
+		Game.say("Patched up at the clinic. Medical bill: $%d" % lost)

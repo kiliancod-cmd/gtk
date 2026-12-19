@@ -6,7 +6,7 @@ const HELP := """CONTROLS  (H to hide)
 WASD  move / drive        Shift  sprint
 Mouse  look / aim          Space  jump / handbrake
 Left click  shoot          Right click  aim
-1 2 3 / wheel  pistol, rifle, rockets
+1 2 3 / wheel  switch guns
 E  rob a person (stand in front of them)
 Shops: walk in, aim at the clerk, keep aiming
 F  get in / out of cars, planes, jets and tanks
@@ -20,6 +20,7 @@ Esc  free the mouse"""
 
 var money_l: Label
 var stars_l: Label
+var team_l: Label
 var health_bar: ProgressBar
 var weapon_l: Label
 var prompt_l: Label
@@ -60,6 +61,17 @@ func _ready() -> void:
 	stars_l.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	_place(stars_l, Vector2(-360, 70), Vector2(330, 50))
 	stars_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
+	team_l = _label(root, 22, Color.WHITE)
+	team_l.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_place(team_l, Vector2(30, -150), Vector2(500, 32))
+	if Net.my_team == "cop":
+		team_l.text = "POLICE"
+		team_l.add_theme_color_override("font_color", Color(0.45, 0.65, 1.0))
+	else:
+		team_l.text = "ROBBER"
+		team_l.add_theme_color_override("font_color", Color(1.0, 0.45, 0.35))
+	team_l.visible = Net.active or Net.my_team == "cop"
 
 	health_bar = ProgressBar.new()
 	health_bar.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
@@ -206,8 +218,12 @@ func _process(delta: float) -> void:
 	money_l.text = "$%s" % _commas(int(shown_money))
 	var s := Game.stars()
 	var flash := Game.now() - Game.last_crime < 3.0 and int(Game.now() * 4.0) % 2 == 0
-	stars_l.text = "★".repeat(s) + "☆".repeat(5 - s)
-	stars_l.modulate = Color(1, 1, 1, 0.35 if flash else 1.0)
+	if Net.my_team == "cop":
+		stars_l.text = "ON DUTY"
+		stars_l.add_theme_color_override("font_color", Color(0.45, 0.65, 1.0))
+	else:
+		stars_l.text = "★".repeat(s) + "☆".repeat(5 - s)
+		stars_l.modulate = Color(1, 1, 1, 0.35 if flash else 1.0)
 	health_bar.value = p.health
 	cross.visible = (p.vehicle == null or p.vehicle.has_method("is_tank")) and not p.dead
 	if p.vehicle and p.vehicle.has_method("is_plane"):
@@ -224,7 +240,12 @@ func _process(delta: float) -> void:
 		weapon_l.text = "%s   %d km/h   %s   %d rpm" % [c.kind_name(), int(absf(c.speed) * 3.6), c.gear_name(), int(roundf(c.rpm / 50.0) * 50.0)]
 	else:
 		var w: Dictionary = p.weapon()
-		weapon_l.text = "%s   %d" % [w.name, w.ammo]
+		if p.reloading > 0.0:
+			weapon_l.text = "%s   reloading   %d" % [w.name, w.ammo]
+		elif w.clip > 0:
+			weapon_l.text = "%s   %s   %d" % [w.name, "▮".repeat(w.loaded) + "▯".repeat(w.clip - w.loaded), w.ammo]
+		else:
+			weapon_l.text = "%s   %d" % [w.name, w.ammo]
 	prompt_l.text = p.hint()
 	if Input.is_action_just_pressed("help"):
 		help_l.visible = not help_l.visible

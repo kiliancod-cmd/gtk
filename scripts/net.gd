@@ -1,5 +1,6 @@
 extends Node
-## Online play for up to 4 people (autoloaded as "Net").
+## Online play for up to 6 people in two teams: up to 3 robbers and up to
+## 3 cops (autoloaded as "Net").
 ##
 ## One player hosts, the others join with the host's address. Made for
 ## Tailscale (use the host's 100.x.y.z address), but any LAN works too.
@@ -12,13 +13,21 @@ extends Node
 ## Vehicles that matter to more than one player have a key. A vehicle's owner
 ## simulates it and sends its position; everyone else shows a copy that follows
 ## along. Getting into a vehicle makes you its owner.
+##
+## Teams come from the slot: slots 0-2 are robbers, 3-5 are cops. Teammates
+## can't hurt each other. A robber taken out by a cop is busted: half their
+## cash goes to that cop.
 
 const PORT := 24565
-const MAX_PLAYERS := 4
-const VERSION := 4
+const MAX_PLAYERS := 6
+const TEAM_SIZE := 3
+const VERSION := 5
 const SEND_RATE := 20.0
-const SLOT_COLORS := [Color(0.92, 0.32, 0.22), Color(0.2, 0.45, 0.95), Color(0.25, 0.75, 0.3), Color(0.95, 0.8, 0.15)]
-const SLOT_NAMES := ["red", "blue", "green", "yellow"]
+# Robbers wear warm colours, cops are told apart by blue name tags
+const SLOT_COLORS := [Color(0.92, 0.32, 0.22), Color(0.98, 0.62, 0.15), Color(0.72, 0.32, 0.88),
+	Color(0.25, 0.5, 1.0), Color(0.25, 0.82, 0.95), Color(0.62, 0.72, 1.0)]
+const SLOT_NAMES := ["red", "orange", "purple", "blue", "cyan", "sky blue"]
+const TEAM_NAMES := {"robber": "Robbers", "cop": "Cops"}
 const LOG_MAX := 30000
 
 const RemotePlayer = preload("res://scripts/remote_player.gd")
@@ -30,6 +39,9 @@ var active := false
 var is_host := false
 var my_name := "Player"
 var my_slot := 0
+var my_team := "robber"        # chosen in the menu; online the host may put you on the other team
+var team_switched := false     # the team we asked for was full
+var _want_team := "robber"
 var roster := {}               # peer id -> {"name": String, "slot": int}
 var puppets := {}              # peer id -> RemotePlayer
 var vehicles := {}             # key -> vehicle
@@ -47,7 +59,7 @@ var _wired := false
 
 # ---------------------------------------------------------------- connecting
 
-func host(player_name: String) -> String:
+func host(player_name: String, team := "robber") -> String:
 	var peer := ENetMultiplayerPeer.new()
 	# Room for one extra, so a fifth player gets a "game is full" message instead of silence
 	var err := peer.create_server(PORT, MAX_PLAYERS)
@@ -59,12 +71,14 @@ func host(player_name: String) -> String:
 	active = true
 	is_host = true
 	my_name = player_name
-	my_slot = 0
-	roster = {1: {"name": player_name, "slot": 0}}
+	my_team = team
+	my_slot = 0 if team == "robber" else TEAM_SIZE
+	team_switched = false
+	roster = {1: {"name": player_name, "slot": my_slot}}
 	return ""
 
 
-func join(address: String, player_name: String) -> String:
+func join(address: String, player_name: String, team := "robber") -> String:
 	var peer := ENetMultiplayerPeer.new()
 	var err := peer.create_client(address.strip_edges(), PORT)
 	if err != OK:
@@ -73,6 +87,7 @@ func join(address: String, player_name: String) -> String:
 	multiplayer.multiplayer_peer = peer
 	_wire()
 	my_name = player_name
+	_want_team = team
 	status.emit("Connecting to %s ..." % address)
 	return ""
 
@@ -109,6 +124,21 @@ func _wire() -> void:
 	multiplayer.server_disconnected.connect(_on_server_gone)
 
 
+static func team_of_slot(s: int) -> String:
+	return "cop" if s >= TEAM_SIZE else "robber"
+
+
+## The team of another player (by peer id), "" if we don't know them.
+func team_of(peer: int) -> String:
+	if not roster.has(peer):
+		return ""
+	return team_of_slot(roster[peer].slot)
+
+
+func same_team(peer: int) -> bool:
+	return active and team_of(peer) == my_team
+
+
 func my_id() -> int:
 	return multiplayer.get_unique_id() if active else 1
 
@@ -139,7 +169,7 @@ static func my_addresses() -> Dictionary:
 
 func _on_connected() -> void:
 	status.emit("Connected. Waiting for the host ...")
-	_hello.rpc_id(1, my_name, VERSION)
+	_hello.rpc_id(1, my_name, VERSION, _want_team)
 
 
 func _on_failed() -> void:
@@ -182,7 +212,7 @@ func _on_peer_disconnected(id: int) -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _hello(player_name: String, version: int) -> void:
+func _hello(player_name: String, version: int, team: String) -> void:
 	if not is_host:
 		return
 	var id := multiplayer.get_remote_sender_id()
@@ -194,13 +224,16 @@ func _hello(player_name: String, version: int) -> void:
 	var used: Array = []
 	for pid in roster:
 		used.append(roster[pid].slot)
+	# A free place in the team they asked for, else in the other team
 	var slot := -1
-	for s in MAX_PLAYERS:
+	var first := 0 if team != "cop" else TEAM_SIZE
+	for k in MAX_PLAYERS:
+		var s := (first + k) % MAX_PLAYERS
 		if not (s in used):
 			slot = s
 			break
 	if slot < 0:
-		_rejected.rpc_id(id, "The game is full (4 players).")
+		_rejected.rpc_id(id, "The game is full (3 robbers and 3 cops).")
 		_kick_later(id)
 		return
 	var n := player_name.strip_edges().substr(0, 16)
@@ -228,6 +261,8 @@ func _rejected(reason: String) -> void:
 @rpc("authority", "call_remote", "reliable")
 func _welcome(slot: int, r: Dictionary, log: Array) -> void:
 	my_slot = slot
+	my_team = team_of_slot(slot)
+	team_switched = my_team != _want_team
 	roster = r
 	_join_log = log
 	active = true
@@ -352,7 +387,9 @@ func _physics_process(delta: float) -> void:
 	var vkey := ""
 	if p.vehicle and is_instance_valid(p.vehicle):
 		vkey = p.vehicle.net_key
-	var flags := (1 if p.aiming else 0) | (2 if p.dead else 0) | (4 if p.parachute else 0)
+	# Flags: aiming, dead, parachute, wanted stars (3 bits), which gun (2 bits)
+	var flags: int = (1 if p.aiming else 0) | (2 if p.dead else 0) | (4 if p.parachute else 0) \
+		| (Game.stars() << 3) | (p.wi << 6)
 	_pstate.rpc(p.global_position, p.model.rotation.y, Vector2(p.velocity.x, p.velocity.z).length(), flags, vkey, p.health)
 	for key in vehicles:
 		var v = vehicles[key]
@@ -481,21 +518,42 @@ func hurt(peer: int, amount: float) -> void:
 func _hurt(amount: float) -> void:
 	if not world_ready or Game.player == null:
 		return
+	if same_team(multiplayer.get_remote_sender_id()):
+		return
 	last_attacker = multiplayer.get_remote_sender_id()
 	last_attack_t = Game.now()
 	Game.player.take_damage(amount, null)
 
 
-## The local player died: tell everyone who did it.
-func report_death() -> void:
+## The local player died: tell everyone who did it. A robber taken out by
+## a cop is busted: half their cash goes to the cop. Returns the cash lost
+## that way (0 if not busted).
+func report_death() -> int:
 	if not active:
-		return
+		return 0
 	var who := my_name
+	var lost := 0
 	if Game.now() - last_attack_t < 6.0 and roster.has(last_attacker):
-		say_all("%s took out %s" % [roster[last_attacker].name, who])
+		var killer: String = roster[last_attacker].name
+		if my_team == "robber" and team_of(last_attacker) == "cop":
+			lost = int(Game.money * 0.5)
+			say_all("%s busted %s" % [killer, who])
+			_bounty.rpc_id(last_attacker, lost, who, Game.stars())
+		else:
+			say_all("%s took out %s" % [killer, who])
 	else:
 		say_all("%s got flattened" % who)
 	last_attacker = 0
+	return lost
+
+
+## We (a cop) busted a robber: their loot, plus a reward for each wanted star.
+@rpc("any_peer", "call_remote", "reliable")
+func _bounty(loot: int, who: String, stars: int) -> void:
+	var reward := loot + 200 + stars * 150
+	Game.add_money(reward, "Busted %s" % who)
+	if Game.hud:
+		Game.hud.big_text("BUSTED %s" % who.to_upper(), 2.5)
 
 
 # ---------------------------------------------------------------- shots and explosions
@@ -510,8 +568,9 @@ func _shot(from: Vector3, to: Vector3, sound: String, hit: bool) -> void:
 	if not world_ready:
 		return
 	Game.tracer(from, to)
-	Game.puff(from, Color(1, 0.8, 0.3), 0.18, 0.06, true)
-	Sfx.play(sound, from, 0.0, 1.0, 16.0)
+	if sound != "":
+		Game.puff(from, Color(1, 0.8, 0.3), 0.18, 0.06, true)
+		Sfx.play(sound, from, 0.0, 1.0, 16.0)
 	if hit:
 		Game.puff(to, Color(1, 0.9, 0.5), 0.25, 0.12, true)
 		Sfx.play("impact", to, -8.0, 1.0, 4.0)
@@ -551,11 +610,17 @@ func _explode(pos: Vector3, radius: float, dmg: float) -> void:
 
 
 func _explode_now(pos: Vector3, radius: float, dmg: float, from_peer: int) -> void:
-	if Game.player and Game.player.global_position.distance_to(pos) < radius * 2.4:
+	var friendly := same_team(from_peer)
+	if Game.player and Game.player.global_position.distance_to(pos) < radius * 2.4 and not friendly:
 		last_attacker = from_peer
 		last_attack_t = Game.now()
 	applying += 1
+	# A teammate's rocket blows up walls and cars, but not us
+	if Game.player:
+		Game.player.blast_shield = friendly
 	Game.explode(pos, radius, dmg, null, true)
+	if Game.player:
+		Game.player.blast_shield = false
 	applying -= 1
 
 

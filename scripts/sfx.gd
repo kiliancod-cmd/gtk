@@ -19,6 +19,13 @@ func _ready() -> void:
 	streams["pistol"] = _wav(_shot(0.5, 1100.0, 20.0))
 	streams["rifle"] = _wav(_shot(0.32, 1700.0, 28.0))
 	streams["cop_shot"] = _wav(_shot(0.45, 900.0, 22.0))
+	# The team guns
+	streams["glock"] = _wav(_shot(0.42, 1500.0, 24.0))
+	streams["ar15"] = _wav(_shot(0.4, 2300.0, 22.0, 1.25))
+	streams["shotgun"] = _wav(_shotgun(0.9, 950.0, 8.0, 80.0))
+	streams["sawnoff"] = _wav(_shotgun(1.0, 800.0, 6.5, 66.0))
+	streams["pump"] = _wav(_clicks([[0.0, 1800.0, 900.0], [0.16, 2600.0, 1300.0]], 0.3), false, 0.6)
+	streams["reload"] = _wav(_clicks([[0.0, 3000.0, 1500.0], [0.3, 900.0, 300.0], [0.48, 900.0, 320.0], [0.82, 2400.0, 1100.0]], 0.95), false, 0.6)
 	streams["rocket"] = _wav(_whoosh(0.8, 1.0))
 	streams["explosion"] = _wav(_boom(2.4))
 	for i in 4:
@@ -190,7 +197,7 @@ func _echo(s: PackedFloat32Array, delay: float, gain: float) -> PackedFloat32Arr
 	return out
 
 
-func _shot(secs: float, bright: float, decay: float) -> PackedFloat32Array:
+func _shot(secs: float, bright: float, decay: float, crack_amt := 0.7) -> PackedFloat32Array:
 	var s := _buf(secs)
 	var lp := 0.0
 	var ph := 0.0
@@ -201,8 +208,42 @@ func _shot(secs: float, bright: float, decay: float) -> PackedFloat32Array:
 		var crack := n * exp(-t * 350.0)
 		ph += TAU * (150.0 * exp(-t * 14.0) + 42.0) / RATE
 		var thump := sin(ph) * exp(-t * 16.0)
-		s[i] = tanh((lp * exp(-t * decay) * 2.6 + crack * 0.7 + thump) * 1.6)
+		s[i] = tanh((lp * exp(-t * decay) * 2.6 + crack * crack_amt + thump) * 1.6)
 	return _echo(_echo(s, 0.07, 0.28), 0.16, 0.14)
+
+
+## A shotgun: a big, deep blast with a long tail.
+func _shotgun(secs: float, bright: float, decay: float, thump_hz: float) -> PackedFloat32Array:
+	var s := _buf(secs)
+	var lp := 0.0
+	var lp2 := 0.0
+	var ph := 0.0
+	for i in s.size():
+		var t := float(i) / RATE
+		var n := _rng.randf_range(-1.0, 1.0)
+		lp += _a(bright * exp(-t * 5.0) + 90.0) * (n - lp)
+		lp2 += _a(260.0) * (n - lp2)
+		var crack := n * exp(-t * 260.0)
+		ph += TAU * (thump_hz * 2.2 * exp(-t * 10.0) + thump_hz) / RATE
+		var thump := sin(ph) * exp(-t * 9.0)
+		s[i] = tanh((lp * exp(-t * decay) * 3.2 + lp2 * 6.0 * exp(-t * 4.0) + crack * 0.8 + thump * 1.3) * 1.7)
+	return _echo(_echo(s, 0.09, 0.3), 0.22, 0.18)
+
+
+## Mechanical clicks and clacks: [start time, noise brightness, ring frequency] each.
+func _clicks(events: Array, secs: float) -> PackedFloat32Array:
+	var s := _buf(secs)
+	for e in events:
+		var lp := 0.0
+		var i0 := int(e[0] * RATE)
+		for i in range(i0, mini(s.size(), i0 + int(0.12 * RATE))):
+			var t := float(i - i0) / RATE
+			var n := _rng.randf_range(-1.0, 1.0)
+			lp += _a(e[1]) * (n - lp)
+			s[i] += lp * exp(-t * 90.0) * 1.6 + sin(TAU * e[2] * t) * exp(-t * 70.0) * 0.5
+	for i in s.size():
+		s[i] = tanh(s[i])
+	return s
 
 
 func _boom(secs: float) -> PackedFloat32Array:

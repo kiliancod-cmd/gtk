@@ -65,6 +65,8 @@ func stars() -> int:
 
 
 func crime(amount: float, what := "") -> void:
+	if Net.my_team == "cop":
+		return   # the police don't put out a warrant on their own officers
 	var before := stars()
 	heat = minf(heat + amount, 5.5)
 	last_crime = now()

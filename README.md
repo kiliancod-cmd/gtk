@@ -15,7 +15,7 @@ A voxel open-world sandbox made with [Godot 4.8](https://godotengine.org). Steal
 | Move / drive | W A S D |
 | Look / aim | Mouse |
 | Shoot / aim | Left click / right click |
-| Weapons (pistol, rifle, rocket launcher) | 1 2 3 or mouse wheel |
+| Switch guns | 1 2 3 or mouse wheel |
 | Sprint / jump | Shift / Space |
 | Handbrake | Space (in a car) |
 | Rob a person | E (stand in front of them, gun out) |
@@ -30,9 +30,25 @@ A voxel open-world sandbox made with [Godot 4.8](https://godotengine.org). Steal
 
 **Tank:** W/S drive, A/D turn (on the spot when standing still). The turret and gun turn towards wherever you look, at their own pace. Left click fires a shell; reloading takes 2.5 seconds.
 
-## Playing online (up to 4 players)
+## Teams: robbers and cops
 
-The game has a start menu: **Play solo**, **Host an online game**, or **Join** a friend.
+In the start menu you pick a team. It counts online (up to 3 robbers against up to 3 cops) and in solo play too.
+
+| | Robbers | Cops |
+|---|---|---|
+| Guns | Glock, sawed-off double-barrel shotgun, rocket launcher | Glock, pump shotgun, AR-15 |
+| Look | balaclava and a shirt in their own colour | navy uniform, cap and badge |
+| Start | downtown, next to a sports car | across town, next to a police cruiser |
+| Rules | rob shops and people, steal cars; the AI police hunt you when you are wanted | never wanted; the AI police are on your side; you can't rob anyone |
+
+- **The guns:** the Glock fires as fast as you click. The shotguns fire a spread of pellets that hits hard up close and fades with distance. You rack the pump shotgun after each shot. The sawed-off fires both barrels in quick succession, then breaks open to reload two shells. The AR-15 is a quick, accurate semi-automatic. The rocket launcher blows holes in buildings.
+- **Busted:** if a cop takes out a robber, the robber is busted and loses half their cash. The cop gets that cash, plus $200 and $150 for each of the robber's wanted stars.
+- **No friendly fire:** teammates' bullets, rockets and cars can't hurt you. Their explosions still break walls and wreck cars.
+- Robbers' name tags show their wanted stars; cops' tags say POLICE. The guns are low-poly models, and you see which one each player is holding.
+
+## Playing online (up to 6 players)
+
+The game has a start menu: pick **Robbers** or **Cops**, then **Play solo**, **Host an online game**, or **Join** a friend. If your team already has 3 players, you join the other team.
 
 It is made for [Tailscale](https://tailscale.com), which puts your computers on one private network, so nobody has to open ports on their router:
 
@@ -43,7 +59,7 @@ It is made for [Tailscale](https://tailscale.com), which puts your computers on 
 
 The first time you host, Windows asks whether Godot may use the network: allow it, or friends cannot connect. On the same Wi-Fi it also works without Tailscale, using the host's Wi-Fi address.
 
-What is shared: every player (in their own colour, with a name tag and a marker on the minimap), the cars, planes, jets and tanks they use (including where each tank's turret points), shots, rockets, explosions and all building damage. You can shoot and run over each other. Pedestrians, traffic and police are separate for each player, and so are money and wanted level.
+What is shared: every player (dressed for their team, with a name tag and a marker on the minimap), the cars, planes, jets and tanks they use (including where each tank's turret points), shots, rockets, explosions and all building damage. You can shoot and run over each other. Pedestrians, traffic and police are separate for each player, and so are money and wanted level.
 
 ## What's in it
 
@@ -73,7 +89,8 @@ scripts/city.gd       city generator (districts, buildings, shops, parks, street
 scripts/humanoid.gd   blocky people, their walk cycle, and knocking off limbs
 scripts/voxel_building.gd  destructible voxel buildings, and when they lose their footing
 scripts/falling_chunk.gd   building pieces that break off, topple and fall
-scripts/player.gd     on-foot player, weapons, robbing
+scripts/player.gd     on-foot player, shooting, robbing
+scripts/weapons.gd    the two teams' guns: stats and low-poly models
 scripts/npc.gd        pedestrians and police officers
 scripts/car.gd        cars: engine, gearbox, tyres, player, traffic AI and police AI
 scripts/car_model.gd  how each kind of car looks (also used for plane parts)
@@ -90,8 +107,9 @@ scripts/menu.gd       start menu (menu.tscn is the first scene)
 tests/smoke.tscn      automated test that plays through the main features
 tests/perf.tscn       timing check: load time and the cost of explosions and collapses
 tests/military.tscn   building toppling, fighter jet and tank check
+tests/teams.tscn      both teams' guns and rules, solo
 tests/drive.tscn      driving check: acceleration, gear changes, top speed, braking
-tests/net_test.gd     online test: a host and clients on one computer (commands at the top of the file)
+tests/net_test.gd     online test: a host and up to 5 clients on one computer, both teams (commands at the top of the file)
 ```
 
 Run the automated test from a terminal:

@@ -3,11 +3,14 @@ extends AnimatableBody3D
 ## the positions their game sends. Shooting it hurts them on their screen.
 
 const Humanoid = preload("res://scripts/humanoid.gd")
+const Weapons = preload("res://scripts/weapons.gd")
 const MAP_LAYER := 1 << 10     # only the minimap camera renders this layer
 
 var peer := 0
 var player_name := ""
 var slot := 0
+var team := "robber"
+var stars := 0
 var vkey := ""
 var dead := false
 var health := 100.0
@@ -53,18 +56,34 @@ func _ready() -> void:
 
 func set_info(n: String, s: int) -> void:
 	player_name = n
+	var new_team := Net.team_of_slot(s)
+	if model != null and (s != slot or new_team != team):
+		# Moved to another slot: dress again
+		model.queue_free()
+		marker.queue_free()
+		model = null
 	slot = s
+	team = new_team
 	var c: Color = Net.SLOT_COLORS[s % Net.SLOT_COLORS.size()]
 	if model == null:
 		model = Humanoid.new()
 		add_child(model)
-		model.build(c, Color(0.2, 0.24, 0.38), Color(0.93, 0.74, 0.58), Color(0.22, 0.13, 0.08))
+		model.build_team(team, c)
+		model.set_weapon(Weapons.LOADOUT[team][0])
 		model.set_gun(true)
 		model.step.connect(_on_step)
 		marker = Game.box(Vector3(7, 0.5, 7), Vector3(0, 40, 0), c, self, true)
 		marker.layers = MAP_LAYER
-	tag.text = n
+	_update_tag()
 	tag.modulate = c.lightened(0.35)
+
+
+## Name tag: a badge for cops; for robbers, their wanted stars.
+func _update_tag() -> void:
+	if team == "cop":
+		tag.text = "POLICE  " + player_name
+	else:
+		tag.text = player_name + ("  " + "★".repeat(stars) if stars > 0 else "")
 
 
 func net_update(pos: Vector3, yaw: float, spd: float, flags: int, key: String, hp: float) -> void:
@@ -77,6 +96,12 @@ func net_update(pos: Vector3, yaw: float, spd: float, flags: int, key: String, h
 	model.aiming = (flags & 1) != 0
 	dead = (flags & 2) != 0
 	chute.visible = (flags & 4) != 0
+	var st := (flags >> 3) & 7
+	if st != stars:
+		stars = st
+		_update_tag()
+	var guns: Array = Weapons.LOADOUT[team]
+	model.set_weapon(guns[clampi((flags >> 6) & 3, 0, guns.size() - 1)])
 	health = hp
 	vkey = key
 	var inside := vkey != ""
@@ -105,7 +130,7 @@ func _on_step() -> void:
 
 ## Shot or blown up by us: their game applies the damage.
 func take_damage(amount: float, src: Node, _pos = null) -> void:
-	if dead or vkey != "" or not Net.caused_by_me(src):
+	if dead or vkey != "" or not Net.caused_by_me(src) or team == Net.my_team:
 		return
 	Net.hurt(peer, amount)
 	_flash()
@@ -113,7 +138,7 @@ func take_damage(amount: float, src: Node, _pos = null) -> void:
 
 ## Our car hit them.
 func hit_by_car(amount: float) -> void:
-	if dead or vkey != "" or _hit_cd > 0.0:
+	if dead or vkey != "" or _hit_cd > 0.0 or team == Net.my_team:
 		return
 	_hit_cd = 0.6
 	Net.hurt(peer, amount)

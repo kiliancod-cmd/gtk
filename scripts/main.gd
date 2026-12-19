@@ -45,10 +45,18 @@ func _ready() -> void:
 	add_child(hud)
 	Game.hud = hud
 
-	# A car waiting right next to you (online: one for each player, in a row)
-	var base: Vector3 = city.corner_pos(city.SPAWN) + Vector3(-4.5, 0.3, 4)
-	for i in (Net.MAX_PLAYERS if Net.active else 1):
-		var start_car := _spawn_car(base + Vector3(-6.5 * i, 0, 0), "none", false, true, Car.SPORTS_COLORS[i * 2 % Car.SPORTS_COLORS.size()], i % 2)
+	# A car waiting right next to you (online: one for each player, in a row):
+	# sports cars for the robbers, police cruisers for the cops
+	var slots: Array = range(Net.MAX_PLAYERS) if Net.active else [0 if Net.my_team == "robber" else Net.TEAM_SIZE]
+	for i in slots:
+		var cop: bool = Net.team_of_slot(i) == "cop"
+		var base: Vector3 = city.corner_pos(city.COP_SPAWN if cop else city.SPAWN) + Vector3(-4.5, 0.3, 4)
+		var k: int = i % Net.TEAM_SIZE
+		var start_car: Node3D
+		if cop:
+			start_car = _spawn_car(base + Vector3(-6.5 * k, 0, 0), "none", true)
+		else:
+			start_car = _spawn_car(base + Vector3(-6.5 * k, 0, 0), "none", false, true, Car.SPORTS_COLORS[k * 2 % Car.SPORTS_COLORS.size()], k % 2)
 		start_car.rotation.y = PI / 2
 		_net_register(start_car, "start%d" % i)
 	# A few more sports cars parked along the curbs around town
@@ -77,7 +85,13 @@ func _ready() -> void:
 		counts[s[2]] += 1
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	Game.say("Welcome to Cubeburg")
-	Game.say("Your car is right behind you. Press F to get in.")
+	if Net.my_team == "cop":
+		Game.say("You're a cop. Bust the robbers: take them out and their cash is yours.")
+	elif Net.active:
+		Game.say("You're a robber. Rob, steal, and stay away from the cops.")
+	if Net.team_switched:
+		Game.say("Your team was full, so you joined the %s." % Net.TEAM_NAMES[Net.my_team].to_lower())
+	Game.say("Your %s is right behind you. Press F to get in." % ("cruiser" if Net.my_team == "cop" else "car"))
 	Game.say("The airfield is east of the city, the air base (jets and tanks) south.")
 	if Net.active:
 		Net.world_built()
