@@ -14,6 +14,11 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("players="):
 			players = int(a.substr(8))
+		if a.begins_with("freeze="):
+			# Act like a slow computer: hang right after joining
+			print("[net %s] freezing for %s s" % [Net.my_name, a.substr(7)])
+			OS.delay_msec(int(float(a.substr(7)) * 1000.0))
+			print("[net %s] unfrozen, still connected=%s" % [Net.my_name, Net.active])
 	var me := Net.my_name
 	var waited := 0.0
 	while Net.puppets.size() < players - 1 and waited < 60.0:

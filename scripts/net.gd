@@ -168,6 +168,7 @@ static func my_addresses() -> Dictionary:
 
 
 func _on_connected() -> void:
+	_patient(1)
 	status.emit("Connected. Waiting for the host ...")
 	_hello.rpc_id(1, my_name, VERSION, _want_team)
 
@@ -188,8 +189,21 @@ func _on_server_gone() -> void:
 		status.emit("The host closed the connection.")
 
 
-func _on_peer_connected(_id: int) -> void:
-	pass   # the new player says hello first; the host answers
+func _on_peer_connected(id: int) -> void:
+	_patient(id)   # the new player says hello first; the host answers
+
+
+## Building the city takes a while on a slow computer, and the game cannot
+## answer the network meanwhile. ENet normally gives up on a silent peer after
+## about 5 s, which dropped players right after they joined: wait up to 40 s.
+## (Someone who quits properly still disconnects at once.)
+func _patient(id: int) -> void:
+	var mp := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if mp == null:
+		return
+	var pp := mp.get_peer(id)
+	if pp:
+		pp.set_timeout(64, 40000, 60000)
 
 
 func _on_peer_disconnected(id: int) -> void:
