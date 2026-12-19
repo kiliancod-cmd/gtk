@@ -66,7 +66,8 @@ What is shared: every player (dressed for their team, with a name tag and a mark
 - **The city:** 12 by 12 blocks. Glass and office towers downtown (some step back as they rise, with spires, machine rooms and water tanks on the roofs), offices around them, houses with stepped roofs and lawns on the edges, and warehouses with chimneys in the south-east corner. Streets have lamps, traffic lights, crosswalks, benches, bins, hydrants and trees; there are parks with ponds and flower beds, and plazas with fountains.
 - **Destructible city:** every building is made of half-metre voxels. Bullets chip small bites out of them, rockets blast holes, and fast cars smash through walls. Cut right through a building's base and everything above breaks off and falls.
 - **Building physics:** damage the base on one side (most of a floor gone, or the weight above no longer resting over what is left) and the building leans towards the damage and topples over. As it comes down it smashes holes in whatever it hits, flattens anyone underneath, and if it ends up propped on a stump or on the building next door, its weight grinds through that too. Online, the host decides what breaks so everybody sees the same city.
-- **Traffic and pedestrians:** cars follow the road grid and stop for obstacles. People walk the sidewalks and run from gunfire.
+- **Traffic and pedestrians:** cars keep to their lane, slow down for turns and stop at crosswalks while people are crossing. They queue behind moving cars, and they wait a moment behind a parked or wrecked car, rubble or someone standing in the road, then pull out and drive round it when nothing is coming the other way. People walk the sidewalks and run from gunfire.
+- **Lamp posts** are solid. A bump bends one over and dents the car a little; above about 40 km/h it is knocked flat and the car carries on, slower. Lamp posts never wreck a car.
 - **Dismemberment:** a bullet can take off the head, arm or leg it hits; explosions and fast cars tear several parts off. Parts tumble away with a spray of blood, and bodies leave a spreading pool. Shooting a body keeps pulling it apart.
 - **Crime:** carjack drivers (F next to a car), mug people (E with a gun out), and hold up shops: walk inside, point your gun at the clerk behind the counter and keep it there. They put their hands up and throw bundles of cash at you. Look away for too long and they duck behind the counter. About half the time the clerk hits the alarm, which brings more heat. Shops pay more than people; the jewelry store and the bank pay the most.
 - **Cars:** sedans, hatchbacks, SUVs, pickups, police cars, and two kinds of sports car (a wedge-shaped supercar with a rear wing and a long-hood muscle car). One is parked next to you at the start, a few more around town, and some drive in traffic. Wheels spin and steer, bodies lean in corners and dip under braking, brake and reverse lights come on.
@@ -108,6 +109,7 @@ tests/smoke.tscn      automated test that plays through the main features
 tests/perf.tscn       timing check: load time and the cost of explosions and collapses
 tests/military.tscn   building toppling, fighter jet and tank check
 tests/teams.tscn      both teams' guns and rules, solo
+tests/traffic.tscn    traffic giving way at crosswalks, passing obstacles, lamp posts
 tests/drive.tscn      driving check: acceleration, gear changes, top speed, braking
 tests/net_test.gd     online test: a host and up to 5 clients on one computer, both teams (commands at the top of the file)
 ```

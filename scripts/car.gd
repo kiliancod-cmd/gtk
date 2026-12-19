@@ -386,6 +386,23 @@ func _collisions(fwd: Vector3, v_before: float) -> void:
 		if impact < 4.0:
 			continue
 		var col = c.get_collider()
+		# Lamp posts bend and sway; the car loses some speed and gets a dent, never more
+		var lamp: int = Game.city.lamp_index(col, c.get_collider_shape_index()) if col else -1
+		if lamp >= 0:
+			if Game.city.hit_lamp(lamp, fwd * v_before):
+				var dent := minf(clampf(impact * 0.35, 1.0, 8.0), maxf(health - 20.0, 0.0))
+				if dent > 0.0:
+					take_damage(dent, col, c.get_position())
+				pv *= 0.6
+				if Game.city.lamps[lamp].down:
+					# It went over: carry on through at the lower speed
+					speed = pv.dot(fwd)
+					velocity = pv
+					break
+				if driver == "player":
+					Game.cam_rig.shake(clampf(impact / 50.0, 0.05, 0.3))
+			speed = pv.dot(fwd)
+			break
 		if impact > 7.0:
 			Sfx.play("crash", c.get_position(), clampf(impact * 0.4 - 6.0, -8.0, 6.0), 1.0, 8.0)
 			take_damage(impact * 1.3, col, c.get_position())
@@ -516,6 +533,8 @@ func _ai_start() -> void:
 	at = Game.city.nearest_intersection(global_position)
 	var opts := _dirs_from(at, Vector2i.ZERO)
 	dir = opts.pick_random()
+	next_dir = _dirs_from(at + dir, dir).pick_random()
+	_avoid_want = 0.0
 	_set_target()
 
 
@@ -532,34 +551,262 @@ func _dirs_from(p: Vector2i, came: Vector2i) -> Array:
 func _set_target() -> void:
 	var nxt := at + dir
 	var dv := Vector3(dir.x, 0, dir.y)
-	target = Game.city.intersection(nxt) + dv.cross(Vector3.UP) * 3.0
+	target = Game.city.intersection(nxt) + dv.cross(Vector3.UP) * LANE_R
 
 
+const BLOCK := 40.0         # distance between intersections (city.gd B)
+const LANE_R := 3.0         # our lane: this far right of the road's centre line
+const CW := 7.6             # crosswalks: this far out from each intersection
+
+var next_dir := Vector2i(1, 0)   # where the AI turns at the next intersection
+var ai_state := ""          # cruise | yield | queue | wait | pass  (for tests)
+var avoid := 0.0            # how far left of our lane we have pulled out to pass, m
+var _avoid_want := 0.0
+var _avoid_back_t := 0.0
+var _passing: Object = null
+var _pass_t := 0.0
+var _pass_seen := false
+var _wedged_t := 0.0
+var _pass_check_t := 0.0
+var _blocked_t := 0.0
+var _cw_t := 0.0
+var _cw_stop := INF         # distance to the stop line of a crosswalk with people on it
+var _cw_wait := 0.0
+var _cw_ignore_t := 0.0
+var _cw_q: PhysicsShapeQueryParameters3D
+
+
+## Traffic driving. Keeps to the right lane, gives way at crosswalks, queues
+## behind moving traffic and pulls out to pass anything that blocks the lane
+## (parked or wrecked cars, rubble, someone standing in the road).
 ## Returns Vector3(throttle, steer, brake)
 func _ai_traffic(delta: float) -> Vector3:
 	var to := target - global_position
 	to.y = 0
 	if to.length() < 5.0:
 		at = at + dir
-		dir = _dirs_from(at, dir).pick_random()
+		dir = next_dir
+		next_dir = _dirs_from(at + dir, dir).pick_random()
 		_set_target()
-		to = target - global_position
-		to.y = 0
-	var steer_v := _steer_to(to)
-	var want := 11.0 if absf(steer_v) < 0.4 else 6.0
-	# Stop for anything in the way
+		_cw_t = 0.0
+		_avoid_want = 0.0
+		_passing = null
+	var dv := Vector3(dir.x, 0, dir.y)
+	var right := dv.cross(Vector3.UP)
+	var start: Vector3 = Game.city.intersection(at)
+	var along := (global_position - start).dot(dv)
 	var fwd := -global_transform.basis.z
-	var from := global_position + Vector3.UP * 0.8 + fwd * 2.3
-	var hit := Game.ray(from, from + fwd * 8.0, [get_rid()], Game.L_CHAR | Game.L_VEHICLE)
-	if hit:
-		stuck_t += delta
-		if stuck_t < 4.0:
-			return Vector3(0, steer_v, 1)
-		if stuck_t > 6.0:
-			stuck_t = 0.0
+	fwd.y = 0.0
+	fwd = fwd.normalized()
+
+	# Pull out to pass, and back in once our lane is clear beside and ahead of us
+	avoid = move_toward(avoid, _avoid_want, 2.5 * delta)
+	if _avoid_want > 0.0:
+		_pass_t += delta
+		if not _lane_clear(start, dv, right, LANE_R, along - 3.0, along + 12.0):
+			_pass_seen = true
+			_avoid_back_t = 0.0
+		elif _pass_seen or _pass_t > 4.0:
+			_avoid_back_t += delta
+			if _avoid_back_t > 0.4:
+				_avoid_want = 0.0
+				_passing = null
+		# Wedged against it? Back up a little and try again
+		if absf(speed) < 0.3 and reverse_t <= 0.0:
+			_wedged_t += delta
+			if _wedged_t > 1.2:
+				_wedged_t = 0.0
+				reverse_t = 2.0
+		else:
+			_wedged_t = 0.0
+
+	# Steer at a point on our lane a little ahead, or at the next turn
+	var aim: Vector3
+	if along < BLOCK - 14.0:
+		var ahead := 6.0 if _avoid_want > 0.0 or avoid > 0.5 else 10.0
+		aim = start + dv * (maxf(along, 0.0) + ahead) + right * (LANE_R - avoid)
 	else:
-		stuck_t = 0.0
-	return Vector3(clampf((want - speed) / 3.0, -1.0, 1.0), steer_v, 0)
+		aim = target - right * avoid
+	var steer_v := _steer_to(aim - global_position)
+	var want := 11.0 if absf(steer_v) < 0.4 else 6.0
+	if next_dir != dir and along > BLOCK - 22.0:
+		want = minf(want, 7.0)
+	if avoid > 0.2 or _avoid_want > 0.0:
+		want = minf(want, 4.5)
+	if reverse_t > 0.0:
+		reverse_t -= delta
+		ai_state = "pass"
+		return Vector3(-0.6, -steer_v, 0)
+
+	# People on a crosswalk ahead: stop at the line until they are across
+	_cw_ignore_t -= delta
+	_cw_t -= delta
+	if _cw_t <= 0.0:
+		_cw_t = 0.2
+		_cw_stop = _crosswalk_stop(start, dv, along + 2.3)
+	else:
+		_cw_stop -= maxf(speed, 0.0) * delta
+	var yielding := false
+	if _cw_stop < 30.0 and _cw_ignore_t <= 0.0:
+		var ok_speed := sqrt(2.0 * 3.0 * maxf(_cw_stop, 0.0))
+		if ok_speed < want:
+			want = ok_speed
+			yielding = true
+	if yielding and absf(speed) < 0.5:
+		_cw_wait += delta
+		if _cw_wait > 12.0:
+			# Someone is just standing on it: edge past (the ray below still stops us)
+			_cw_ignore_t = 5.0
+			_cw_wait = 0.0
+	elif not yielding:
+		_cw_wait = 0.0
+
+	# Anything right in front of us?
+	var from := global_position + Vector3.UP * 0.8 + fwd * 2.3
+	# (stop well back from something we will have to drive round, so there is
+	# room to pull out; queue closer behind moving traffic)
+	var look := clampf(9.0 + absf(speed) * 0.8, 11.0, 17.0)
+	var hit := Game.ray(from, from + fwd * look, [get_rid()], Game.L_CHAR | Game.L_VEHICLE | Game.L_DEBRIS | Game.L_WORLD)
+	var block := _blocker(hit)
+	if block != "" and hit.collider == _passing:
+		block = ""
+	if block == "traffic" and from.distance_to(hit.position) > clampf(4.0 + absf(speed) * 0.8, 6.0, 14.0):
+		block = ""
+	match block:
+		"":
+			_blocked_t = 0.0
+		"traffic":
+			_blocked_t = 0.0
+			ai_state = "queue"
+			return Vector3(0, steer_v, 1)
+		_:
+			_blocked_t += delta
+			ai_state = "wait"
+			var patience := 6.0 if block == "person" else 1.0
+			if _blocked_t > patience:
+				_pass_check_t -= delta
+				if _pass_check_t <= 0.0:
+					_pass_check_t = 0.4
+					_try_pass(start, dv, right, along, hit.collider)
+			return Vector3(0, steer_v, 1)
+
+	ai_state = "pass" if _avoid_want > 0.0 else ("yield" if yielding else "cruise")
+	if want < 0.8:
+		return Vector3(0, steer_v, 1)
+	var thr := clampf((want - speed) / 3.0, -1.0, 1.0)
+	if speed < 0.5:
+		thr = maxf(thr, 0.0)
+	return Vector3(thr, steer_v, 0)
+
+
+## What a ray hit means for traffic: "" (nothing that matters), "person",
+## "traffic" (a moving or queueing car: wait behind it) or "thing" (go round it).
+func _blocker(hit: Dictionary) -> String:
+	if hit.is_empty():
+		return ""
+	var c = hit.collider
+	if not (c is CollisionObject3D):
+		return ""
+	if c.collision_layer & Game.L_CHAR:
+		return "person"
+	if c.collision_layer & Game.L_VEHICLE:
+		if c.get("wrecked"):
+			return "thing"
+		var s = c.get("speed")
+		if s != null and absf(s) > 1.0:
+			return "traffic"
+		if c.get("driver") in ["ai", "police"] and c.get("_blocked_t") < 8.0:
+			return "traffic"
+		return "thing"
+	# Walls, rubble, fallen pieces of building: only when they are on the road
+	return "thing" if _on_road(hit.position) else ""
+
+
+func _on_road(p: Vector3) -> bool:
+	return fposmod(p.x + 6.0, BLOCK) < 12.0 or fposmod(p.z + 6.0, BLOCK) < 12.0
+
+
+## Is a strip of road (a car's width, at `lat` m right of the centre line)
+## free between two distances along this block?
+func _lane_clear(start: Vector3, dv: Vector3, right: Vector3, lat: float, a0: float, a1: float, ignore: Object = null) -> bool:
+	var ex: Array = [get_rid()]
+	if ignore is CollisionObject3D:
+		ex.append(ignore.get_rid())
+	for side in [-0.95, 0.95]:
+		var p0: Vector3 = start + dv * a0 + right * (lat + side) + Vector3.UP * 0.8
+		var p1: Vector3 = start + dv * a1 + right * (lat + side) + Vector3.UP * 0.8
+		var h := Game.ray(p0, p1, ex, Game.L_CHAR | Game.L_VEHICLE | Game.L_DEBRIS | Game.L_WORLD)
+		if not h.is_empty() and (h.collider.collision_layer & (Game.L_CHAR | Game.L_VEHICLE) or _on_road(h.position)):
+			return false
+	return true
+
+
+## Find a way past whatever blocks our lane: further and further left,
+## and only into the oncoming half when nothing is coming.
+func _try_pass(start: Vector3, dv: Vector3, right: Vector3, along: float, what: Object) -> void:
+	for a in [3.0, 4.5, 6.5]:
+		var lat: float = LANE_R - a
+		if not _lane_clear(start, dv, right, lat, along + 1.0, along + 18.0):
+			continue
+		if lat < 1.6 and _oncoming(start, dv, right, along):
+			return
+		_avoid_want = a
+		_avoid_back_t = 0.0
+		_pass_t = 0.0
+		_pass_seen = false
+		_wedged_t = 0.0
+		_passing = what
+		_blocked_t = 0.0
+		return
+
+
+func _oncoming(start: Vector3, dv: Vector3, right: Vector3, along: float) -> bool:
+	for v in get_tree().get_nodes_in_group("vehicle"):
+		if v == self:
+			continue
+		var rel: Vector3 = v.global_position - start
+		var ah := rel.dot(dv) - along
+		var lat := rel.dot(right)
+		if ah < -3.0 or ah > 55.0 or lat > 0.5 or lat < -7.0:
+			continue
+		var s = v.get("speed")
+		if s != null and absf(s) > 1.0 and (-v.global_transform.basis.z).dot(dv) < -0.5:
+			return true
+	return false
+
+
+## Distance from our front bumper to the stop line of the nearest crosswalk
+## ahead that has someone on it (INF when they are all clear).
+func _crosswalk_stop(start: Vector3, dv: Vector3, front: float) -> float:
+	var ahead: Array = []
+	for cw in [CW, BLOCK - CW]:
+		ahead.append([start + dv * cw, dv, cw - 1.2 - 1.2 - front])
+	var nd := Vector3(next_dir.x, 0, next_dir.y)
+	ahead.append([Game.city.intersection(at + dir) + nd * CW, nd, BLOCK - front + CW - 2.4])
+	for c in ahead:
+		var d: float = c[2]
+		if d < -1.0:
+			continue   # already on it or past it
+		if d > 28.0:
+			break
+		if _people_on(c[0], c[1]):
+			return d
+	return INF
+
+
+func _people_on(center: Vector3, axis: Vector3) -> bool:
+	if _cw_q == null:
+		var box := BoxShape3D.new()
+		box.size = Vector3(13.2, 2.0, 3.2)   # across the road, height, along it
+		_cw_q = PhysicsShapeQueryParameters3D.new()
+		_cw_q.shape = box
+		_cw_q.collision_mask = Game.L_CHAR
+	_cw_q.transform = Transform3D(Basis.looking_at(axis, Vector3.UP), center + Vector3.UP)
+	for r in Game.world.get_world_3d().direct_space_state.intersect_shape(_cw_q, 4):
+		var c = r.collider
+		if c and not c.get("dead"):
+			return true
+	return false
 
 
 func _ai_police(delta: float) -> Vector3:

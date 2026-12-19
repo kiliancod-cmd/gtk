@@ -21,7 +21,7 @@ extends Node
 const PORT := 24565
 const MAX_PLAYERS := 6
 const TEAM_SIZE := 3
-const VERSION := 5
+const VERSION := 6
 const SEND_RATE := 20.0
 # Robbers wear warm colours, cops are told apart by blue name tags
 const SLOT_COLORS := [Color(0.92, 0.32, 0.22), Color(0.98, 0.62, 0.15), Color(0.72, 0.32, 0.88),
@@ -622,6 +622,18 @@ func _explode_now(pos: Vector3, radius: float, dmg: float, from_peer: int) -> vo
 	if Game.player:
 		Game.player.blast_shield = false
 	applying -= 1
+
+
+## A vehicle bent a lamp post: bend it everywhere.
+func lamp(i: int, v: Vector3) -> void:
+	if active:
+		_lamp.rpc(i, v)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _lamp(i: int, v: Vector3) -> void:
+	if world_ready and Game.city:
+		Game.city.hit_lamp(i, v, false)
 
 
 ## A building lost some voxels here: do the same everywhere.

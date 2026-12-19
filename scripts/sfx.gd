@@ -33,6 +33,7 @@ func _ready() -> void:
 	streams["impact"] = _wav(_tick(0.07, 2200.0), false, 0.5)
 	streams["click"] = _wav(_tick(0.035, 5000.0), false, 0.5)
 	streams["crash"] = _wav(_crash(0.8))
+	streams["clang"] = _wav(_clang(), false, 0.8)
 	streams["door"] = _wav(_thunk(), false, 0.7)
 	streams["cash"] = _wav(_chime(), false, 0.6)
 	streams["throw"] = _wav(_whoosh(0.35, 1.8), false, 0.5)
@@ -297,6 +298,22 @@ func _crash(secs: float) -> PackedFloat32Array:
 		for k in freqs.size():
 			metal += sin(TAU * freqs[k] * t + k) * exp(-t * (6.0 + k * 3.0))
 		s[i] = tanh(lp * 2.5 * exp(-t * 7.0) + metal * 0.25 + sin(TAU * 60.0 * t) * exp(-t * 20.0))
+	return s
+
+
+## A car hitting a metal lamp post: a hollow ring with a dull thump.
+func _clang() -> PackedFloat32Array:
+	var s := _buf(1.4)
+	var modes := [[212.0, 1.0, 2.2], [583.0, 0.7, 3.0], [1140.0, 0.45, 4.5], [1887.0, 0.3, 6.0], [2810.0, 0.18, 9.0]]
+	var lp := 0.0
+	for i in s.size():
+		var t := float(i) / RATE
+		var ring := 0.0
+		for m in modes:
+			ring += sin(TAU * m[0] * t * (1.0 + 0.002 * sin(t * 9.0))) * m[1] * exp(-t * m[2])
+		lp += _a(900.0) * (_rng.randf_range(-1.0, 1.0) - lp)
+		var thump := sin(TAU * 70.0 * t) * exp(-t * 25.0)
+		s[i] = tanh(ring * 0.45 + lp * 1.6 * exp(-t * 30.0) + thump * 0.8)
 	return s
 
 

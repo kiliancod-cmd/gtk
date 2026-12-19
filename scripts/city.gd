@@ -44,6 +44,11 @@ var plane_spots: Array = []   # [position, yaw]
 var military_spots: Array = []   # [position, yaw, "jet" or "tank"]
 var _shop_i := 0
 var _mm := {}                 # decoration boxes, merged into one MultiMesh per colour
+var _mm_nodes := {}           # ... and the MultiMesh each colour ended up in
+var lamps: Array = []         # street lamps: base, collider and the boxes they are drawn with
+var _lamp_body: StaticBody3D
+var _lamp_shape: BoxShape3D
+var _lamp_anim: Array = []    # lamps still swaying after a knock
 
 
 func generate(seed_value: int) -> void:
@@ -127,12 +132,15 @@ func _district(bx: int, bz: int) -> String:
 # ---------------------------------------------------------------- pieces
 
 ## A decoration box (no collision). Thousands of these become a few MultiMeshes.
-func _deco(size: Vector3, pos: Vector3, c: Color, glow := false, yaw := 0.0) -> void:
+## Returns [colour key, instance index, transform] so it can be moved later.
+func _deco(size: Vector3, pos: Vector3, c: Color, glow := false, yaw := 0.0) -> Array:
 	var key := "%s_%s" % [c.to_html(), glow]
 	if not _mm.has(key):
 		_mm[key] = {"color": c, "glow": glow, "xf": []}
 	var basis := Basis(Vector3.UP, yaw) * Basis.from_scale(size)
-	_mm[key].xf.append(Transform3D(basis, pos))
+	var xf := Transform3D(basis, pos)
+	_mm[key].xf.append(xf)
+	return [key, _mm[key].xf.size() - 1, xf]
 
 
 func _collider(size: Vector3, pos: Vector3) -> void:
@@ -167,6 +175,7 @@ func _build_decor() -> void:
 		mmi.multimesh = mm
 		mmi.material_override = Game.mat(e.color, e.glow)
 		add_child(mmi)
+		_mm_nodes[key] = mm
 	_mm.clear()
 
 
@@ -650,10 +659,95 @@ func _street_furniture(x0: float, z0: float, w: float, district: String) -> void
 
 func _lamp(p: Vector3, out: Vector3) -> void:
 	var pole := Color(0.22, 0.23, 0.25)
-	_deco(Vector3(0.16, 6.0, 0.16), p + Vector3(0, 3.0, 0), pole)
+	var parts: Array = []
+	parts.append(_deco(Vector3(0.16, 6.0, 0.16), p + Vector3(0, 3.0, 0), pole))
 	var arm := p + out * 0.8 + Vector3(0, 5.95, 0)
-	_deco(Vector3(0.12, 0.12, 1.7), arm, pole, false, atan2(out.x, out.z))
-	_deco(Vector3(0.45, 0.16, 0.7), p + out * 1.5 + Vector3(0, 5.85, 0), Color(1.0, 0.95, 0.75), true, atan2(out.x, out.z))
+	parts.append(_deco(Vector3(0.12, 0.12, 1.7), arm, pole, false, atan2(out.x, out.z)))
+	parts.append(_deco(Vector3(0.45, 0.16, 0.7), p + out * 1.5 + Vector3(0, 5.85, 0), Color(1.0, 0.95, 0.75), true, atan2(out.x, out.z)))
+	# Solid: all the poles share one static body, one thin box each
+	if _lamp_body == null:
+		_lamp_body = StaticBody3D.new()
+		_lamp_body.name = "LampPoles"
+		_lamp_body.collision_layer = Game.L_WORLD
+		_lamp_body.collision_mask = 0
+		_lamp_body.set_meta("lamps", true)
+		add_child(_lamp_body)
+		_lamp_shape = BoxShape3D.new()
+		_lamp_shape.size = Vector3(0.3, 6.0, 0.3)
+	var cs := CollisionShape3D.new()
+	cs.shape = _lamp_shape
+	cs.position = p + Vector3(0, 3.0, 0)
+	cs.set_meta("lamp", lamps.size())
+	_lamp_body.add_child(cs)
+	lamps.append({"p": p, "parts": parts, "shape": cs, "down": false, "lean": 0.0, "target": 0.0, "axis": Vector3.RIGHT,
+		"wob": 0.0, "t": 0.0, "last": -10.0})
+
+
+## Which lamp a collision with the lamp body was (-1 if it was something else).
+func lamp_index(col: Object, shape_idx: int) -> int:
+	if col != _lamp_body or _lamp_body == null:
+		return -1
+	var owner_id := _lamp_body.shape_find_owner(shape_idx)
+	var cs = _lamp_body.shape_owner_get_owner(owner_id)
+	return cs.get_meta("lamp", -1) if cs else -1
+
+
+## A vehicle knocked lamp i while moving at velocity v: it bends over a bit
+## (more the harder it was hit), sways and clangs; above about 40 km/h it is
+## knocked flat and the car carries on. Returns false when it was already hit
+## a moment ago (so one bump only counts once) or is already lying down.
+func hit_lamp(i: int, v: Vector3, send := true) -> bool:
+	if i < 0 or i >= lamps.size():
+		return false
+	var L: Dictionary = lamps[i]
+	var now := Time.get_ticks_msec() * 0.001
+	if now - L.last < 0.6 or L.down:
+		return false
+	L.last = now
+	var hv := Vector3(v.x, 0, v.z)
+	var sp := hv.length()
+	if sp < 0.5:
+		return false
+	var ax := Vector3.UP.cross(hv / sp)
+	if L.target < 0.05:
+		L.axis = ax
+	if sp > 11.0:
+		# Knocked flat, lying across the sidewalk
+		L.down = true
+		L.axis = ax
+		L.target = 1.5
+		L.wob = 0.03
+		L.shape.set_deferred("disabled", true)
+	else:
+		L.target = minf(L.target + sp * 0.03, 0.7)
+		L.wob = clampf(sp * 0.012, 0.04, 0.2)
+	L.t = 0.0
+	if not _lamp_anim.has(i):
+		_lamp_anim.append(i)
+	Sfx.play("clang", L.p + Vector3.UP * 1.0, clampf(sp * 0.5 - 4.0, -6.0, 5.0), randf_range(0.9, 1.1), 10.0)
+	if L.down:
+		Sfx.play("crash", L.p + Vector3.UP * 0.5, -6.0, 1.4, 8.0)
+	if send:
+		Net.lamp(i, hv)
+	return true
+
+
+func _process(delta: float) -> void:
+	if _lamp_anim.is_empty():
+		return
+	for k in range(_lamp_anim.size() - 1, -1, -1):
+		var i: int = _lamp_anim[k]
+		var L: Dictionary = lamps[i]
+		L.t += delta
+		L.lean = lerpf(L.lean, L.target, 1.0 - exp(-delta * (3.5 if L.down else 14.0)))
+		var a: float = L.lean + L.wob * exp(-L.t * 2.5) * sin(L.t * 17.0)
+		var tilt := Transform3D(Basis(L.axis, a), L.p) * Transform3D(Basis.IDENTITY, -L.p)
+		for part in L.parts:
+			var mm: MultiMesh = _mm_nodes.get(part[0])
+			if mm:
+				mm.set_instance_transform(part[1], tilt * part[2])
+		if L.t > 2.5:
+			_lamp_anim.remove_at(k)
 
 
 func _markings() -> void:
