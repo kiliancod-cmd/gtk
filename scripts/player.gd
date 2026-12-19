@@ -10,6 +10,7 @@ extends CharacterBody3D
 
 const Humanoid = preload("res://scripts/humanoid.gd")
 const Weapons = preload("res://scripts/weapons.gd")
+const CASH_VAN: int = preload("res://scripts/car_model.gd").CASH_VAN
 
 var model: Node3D
 var shape: CollisionShape3D
@@ -33,6 +34,7 @@ var cuffed := false
 var _burst := 0               # shots in the current burst (automatic guns)
 var cuffed_by := 0            # peer id of the cop who cuffed us
 var seat: Node3D = null       # the car we ride in the back of, in cuffs
+var ride: Node3D = null       # a teammate's car (or plane) we ride along in, in the passenger seat
 var _police_hit_t := -100.0   # when the AI police last hurt us
 var _loose_t := 0.0           # how long our cop has been gone
 var _stuck_t := 0.0           # walking in cuffs but not getting anywhere
@@ -117,6 +119,11 @@ func _physics_process(delta: float) -> void:
 			exit_vehicle()
 		elif Input.is_action_just_pressed("interact") and Game.story and not vehicle.has_method("is_plane"):
 			Game.story.vehicle_interact()   # selling a stolen car at Rusty's
+		elif Game.story:
+			for i in 5:
+				if Input.is_action_just_pressed("w%d" % (i + 1)):
+					Game.story.menu_key(i)    # the garage at your hideout
+					break
 		return
 	cooldown -= delta
 	regen_wait -= delta
@@ -130,6 +137,9 @@ func _physics_process(delta: float) -> void:
 		health = minf(100.0, health + 4.0 * delta)
 	if not rest.is_empty():
 		_resting(delta)
+		return
+	if ride:
+		_riding()
 		return
 
 	var yaw: float = Game.cam_rig.yaw
@@ -269,9 +279,15 @@ func _shoot(w: Dictionary) -> void:
 	var fwd := -cam.global_transform.basis.z
 	var from := cam.global_position
 	var far := from + fwd * 400.0
-	var hit := Game.ray(from, far, [get_rid()])
-	var aim_pt: Vector3 = hit.position if hit else far
+	var ex := [get_rid()]
 	var muzzle := global_position + Vector3.UP * 1.4 + model.global_transform.basis.x * 0.35 + fwd * 0.5
+	if ride:
+		# Leaning out of the passenger window; our own car doesn't stop the shot
+		ex.append(ride.get_rid())
+		var flat := Vector3(fwd.x, 0, fwd.z).normalized()
+		muzzle = global_position + Vector3.UP * (1.9 if ride.has_method("is_plane") else 1.25) + flat * 0.9
+	var hit := Game.ray(from, far, ex)
+	var aim_pt: Vector3 = hit.position if hit else far
 	var d := (aim_pt - muzzle).normalized()
 	var snd: String = w.sound
 	if w.kind == "rocket":
@@ -281,7 +297,7 @@ func _shoot(w: Dictionary) -> void:
 		# One ray per pellet (shotguns fire a spread of them); only the first carries the sound online
 		for k in w.pellets:
 			var pd: Vector3 = (d + Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * spread).normalized()
-			var h := Game.ray(muzzle, muzzle + pd * w.range, [get_rid()])
+			var h := Game.ray(muzzle, muzzle + pd * w.range, ex)
 			var end: Vector3 = h.position if h else muzzle + pd * w.range
 			if k % 2 == 0:
 				Game.tracer(muzzle, end)
@@ -343,6 +359,10 @@ func hint() -> String:
 		return Game.story.jail.hint() if Game.story else ""
 	if seat:
 		return "In the back of a police car, on the way to be booked"
+	if ride:
+		var who = Net.driver_of(ride)
+		var wheel := "     E  take the wheel" if who == null else ""
+		return "Riding with %s     Mouse: shoot out of the window     F  get out%s" % [who.player_name if who else "nobody (the driver got out)", wheel]
 	if cuffed:
 		return "You're in handcuffs"
 	if vehicle:
@@ -369,7 +389,10 @@ func hint() -> String:
 		if not seat_here.is_empty():
 			t = ("E  lie down" if seat_here.lie else "E  sit down") + ("     " + t if t != "" else "")
 	var v := _nearest_vehicle()
-	if v and not "F " in t and not _moving_driven(v):
+	var shared := _shared_near()
+	if shared and not "F " in t and (v == null or shared.global_position.distance_to(global_position) < v.global_position.distance_to(global_position)):
+		t += ("     " if t != "" else "") + "F  ride along with " + Net.driver_of(shared).player_name
+	elif v and not "F " in t and not _moving_driven(v):
 		t += ("     " if t != "" else "") + "F  get in"
 	return t
 
@@ -481,6 +504,16 @@ func _try_enter() -> void:
 	if Game.story and Game.story.seat_suspects():
 		return
 	var v := _nearest_vehicle()
+	var shared := _shared_near()
+	if shared and (v == null or shared.global_position.distance_to(global_position) < v.global_position.distance_to(global_position)):
+		if absf(shared.speed) > 3.0:
+			Game.say("%s has to stop to let you in" % Net.driver_of(shared).player_name)
+		else:
+			ride_along(shared)
+		return
+	if v and v.get("style") == CASH_VAN and v.has_method("is_car"):
+		Game.say("Armoured, and locked from the inside. Shoot it up until the back doors give.")
+		return
 	if v and _moving_driven(v) and not _grab_moving(v):
 		return
 	if Game.story and Game.story.try_steal(v):
@@ -507,6 +540,104 @@ func _grab_moving(v: Node3D) -> bool:
 	return false
 
 
+# ---------------------------------------------------------------- riding along (online)
+
+## The car (or plane) we are in, driving or riding along; null on foot.
+func in_car() -> Node3D:
+	return vehicle if vehicle else ride
+
+
+## Can we ride along in v? A car or small plane a teammate is driving, with
+## the passenger seat free. (Tanks and jets have one seat.)
+static func can_ride(v: Node3D) -> bool:
+	if v == null or v.wrecked or not (v.has_method("is_car") or (v.has_method("is_plane") and not v.has_method("is_jet"))):
+		return false
+	var d = Net.driver_of(v)
+	return d != null and d.team == Net.my_team and Net.rider_of(v) == null
+
+
+## The nearest teammate's car we could get into as a passenger.
+func _shared_near() -> Node3D:
+	if not Net.active:
+		return null
+	var best: Node3D = null
+	var bd := 99.0
+	for v in get_tree().get_nodes_in_group("vehicle"):
+		var d: float = v.global_position.distance_to(global_position)
+		var reach := 6.5 if v.has_method("is_plane") else 4.2
+		if d < reach and d < bd and can_ride(v):
+			bd = d
+			best = v
+	return best
+
+
+## Where the passenger sits: beside the driver, on the right.
+func _ride_spot(v: Node3D) -> Vector3:
+	return v.global_position + v.global_transform.basis.x * 0.45
+
+
+func ride_along(v: Node3D) -> void:
+	get_up()
+	ride = v
+	velocity = Vector3.ZERO
+	_show(false)
+	Sfx.play("door", v.global_position, -2.0, 1.1, 4.0)
+	if v.has_method("is_plane"):
+		Game.cam_rig.follow(v, 16.0, 3.0)
+	else:
+		Game.cam_rig.follow(v, 7.5, 1.8)
+	Game.cam_rig.yaw = v.global_rotation.y
+	var d = Net.driver_of(v)
+	Game.say("Riding along with %s. Aim with the mouse and shoot out of the window; F gets you out." % (d.player_name if d else "them"))
+
+
+## Out of the passenger side (in the air: with a parachute).
+func leave_ride() -> void:
+	var v := ride
+	ride = null
+	velocity = Vector3.ZERO
+	fall_speed = 0.0
+	if is_instance_valid(v):
+		var out: Vector3 = v.to_local(v.exit_point())
+		out.x = -out.x
+		global_position = v.to_global(out)
+		parachute = v.has_method("is_plane") and not v.is_on_floor()
+		if parachute:
+			Game.say("Parachute open!")
+		Sfx.play("door", v.global_position, -2.0, 0.95, 4.0)
+	_show(true)
+	Game.cam_rig.follow(self, 4.5, 1.6)
+
+
+## In the passenger seat: we go where the car goes. The mouse aims, 1 to 5
+## pick a gun, the trigger shoots out of the window (no punching from in here).
+func _riding() -> void:
+	var v := ride
+	if not is_instance_valid(v) or v.wrecked:
+		leave_ride()
+		return
+	global_position = _ride_spot(v)
+	velocity = Vector3.ZERO
+	aiming = Input.is_action_pressed("aim") or Input.is_action_pressed("shoot")
+	for i in 5:
+		if Input.is_action_just_pressed("w%d" % (i + 1)):
+			_select(i)
+	var w := weapon()
+	var want_shot: bool = Input.is_action_pressed("shoot") if w.auto else Input.is_action_just_pressed("shoot")
+	if not Input.is_action_pressed("shoot"):
+		_burst = 0
+	if want_shot and not Weapons.is_melee(w) and cooldown <= 0.0 and reloading <= 0.0 and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		_shoot(w)
+	if Input.is_action_just_pressed("vehicle"):
+		leave_ride()
+	elif Input.is_action_just_pressed("interact") and Net.driver_of(v) == null:
+		# The driver got out: slide over and take the wheel
+		ride = null
+		enter_vehicle(v)
+		if vehicle != v:
+			ride = v
+
+
 func enter_vehicle(v: Node3D) -> void:
 	if Game.story:
 		Game.story.entering(v)
@@ -527,6 +658,9 @@ func enter_vehicle(v: Node3D) -> void:
 
 
 func exit_vehicle() -> void:
+	if ride:
+		leave_ride()
+		return
 	if vehicle == null:
 		return
 	var v := vehicle
@@ -555,6 +689,8 @@ func take_damage(amount: float, src: Node, _pos = null) -> void:
 		return
 	if vehicle and src != vehicle:
 		return
+	if ride and src != ride:
+		return     # the car keeps it off us (its own damage reaches us, see car.gd)
 	if blast_shield or seat or jailed:
 		return
 	get_up()
@@ -586,6 +722,10 @@ func die() -> void:
 		vehicle = null
 		v.leave()
 		global_position = v.global_position + Vector3.UP
+	if ride:
+		if is_instance_valid(ride):
+			global_position = ride.global_position + Vector3.UP
+		ride = null
 	seat = null
 	cuffed = false
 	hands_up = false
@@ -669,7 +809,7 @@ func set_cuffed(on: bool, cop := 0) -> void:
 	model.cuffed = on
 	model.set_gun(not on)
 	if on:
-		if vehicle:
+		if in_car():
 			exit_vehicle()
 		Sfx.play("cuffs", global_position + Vector3.UP, 0.0, 1.0, 5.0)
 		Game.hud.big_text("UNDER ARREST", 2.5)
@@ -684,10 +824,10 @@ func set_seat(v: Node3D) -> void:
 		return
 	var old := seat
 	seat = v
+	if v and in_car():
+		exit_vehicle()
 	_show(v == null)
 	if v:
-		if vehicle:
-			exit_vehicle()
 		Game.cam_rig.follow(v, 7.5, 1.8)
 		Sfx.play("door", v.global_position, -2.0, 1.0, 4.0)
 	else:
@@ -726,7 +866,7 @@ func _escort(delta: float) -> Vector3:
 
 ## The cop drove us into the booking bay (or an AI officer cuffed us).
 func booked() -> void:
-	if vehicle:
+	if in_car():
 		exit_vehicle()
 	seat = null
 	cuffed = false
@@ -747,7 +887,7 @@ func booked() -> void:
 ## Off to the interrogation room (the cop booked us): everything is gone.
 func to_jail(at: Vector3) -> void:
 	get_up()
-	if vehicle:
+	if in_car():
 		exit_vehicle()
 	seat = null
 	cuffed = false

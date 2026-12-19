@@ -21,6 +21,8 @@ const SPECS := {
 		"brake": 8.5, "grip": 7.5, "shift": 0.38, "steer": 0.6},
 	"police": {"idle": 800.0, "red": 6500.0, "gears": [9.0, 15.0, 21.0, 27.0, 33.5], "a0": 6.6, "drag": 0.0006,
 		"brake": 9.0, "grip": 8.2, "shift": 0.3, "steer": 0.6},
+	"van": {"idle": 700.0, "red": 5200.0, "gears": [7.0, 12.0, 17.0, 22.5, 28.0], "a0": 4.8, "drag": 0.0011,
+		"brake": 7.5, "grip": 6.9, "shift": 0.42, "steer": 0.62},
 	"sports": {"idle": 950.0, "red": 7800.0, "gears": [11.0, 17.5, 24.0, 30.5, 37.0, 43.5], "a0": 10.0, "drag": 0.0005,
 		"brake": 10.5, "grip": 9.6, "shift": 0.16, "steer": 0.55},
 }
@@ -64,6 +66,7 @@ var target := Vector3.ZERO
 var stuck_t := 0.0
 var reverse_t := 0.0
 var deployed := false
+var flat := 0.0               # tyres shredded by a spike strip (0 to 1)
 # Sound
 var engine_lo: AudioStreamPlayer3D
 var engine_hi: AudioStreamPlayer3D
@@ -92,10 +95,15 @@ var _light_state := -1
 func _ready() -> void:
 	add_to_group("vehicle")
 	add_to_group("damageable")
+	var van := style == Model.SWAT or style == Model.CASH_VAN
 	if police:
 		add_to_group("police_car")
-		paint = Color(0.95, 0.95, 0.97)
-	spec = SPECS["sports" if sports else ("police" if police else "car")]
+		paint = Color(0.07, 0.09, 0.16) if style == Model.SWAT else (Color(0.11, 0.11, 0.12) if style == Model.UNMARKED else Color(0.95, 0.95, 0.97))
+	elif style == Model.CASH_VAN:
+		paint = Color(0.3, 0.34, 0.31)
+	spec = SPECS["van" if van else ("sports" if sports or style == Model.UNMARKED else ("police" if police else "car"))]
+	if van:
+		health = 300.0 if style == Model.SWAT else 450.0
 	var g: Array = spec.gears
 	max_speed = g[g.size() - 1] * 0.95
 	rpm = spec.idle
@@ -112,17 +120,23 @@ func _ready() -> void:
 	wheelbase = model.wheelbase
 	var cs := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
-	var tall := not sports and not police and style >= 2
-	bs.size = Vector3(2.0, 1.0, 4.5) if sports else Vector3(1.95, 1.3 if tall else 1.15, 5.1 if style == 3 and not police else 4.5)
+	var tall := not sports and not police and style >= 2 and style < 10
+	bs.size = Vector3(2.0, 1.0, 4.5) if sports or style == Model.UNMARKED else Vector3(1.95, 1.3 if tall else 1.15, 5.1 if style == 3 and not police else 4.5)
+	if van:
+		bs.size = Vector3(2.15, 2.0, 5.7)
 	cs.shape = bs
 	cs.position.y = bs.size.y * 0.5   # resting on its wheels
 	add_child(cs)
-	if sports:
+	var deep := sports or style == Model.UNMARKED
+	if deep:
 		# Played back lower than the real rpm: sounds like a bigger, deeper engine
 		_lo_base = 1750.0
 		_hi_base = 5900.0
-	engine_lo = Sfx.loop(self, "eng_sport_lo" if sports else "eng_car_lo", -80.0, 4.0)
-	engine_hi = Sfx.loop(self, "eng_sport_hi" if sports else "eng_car_hi", -80.0, 4.0)
+	elif van:
+		_lo_base = 1800.0
+		_hi_base = 5600.0
+	engine_lo = Sfx.loop(self, "eng_sport_lo" if deep else "eng_car_lo", -80.0, 4.0)
+	engine_hi = Sfx.loop(self, "eng_sport_hi" if deep else "eng_car_hi", -80.0, 4.0)
 	skid = Sfx.loop(self, "skid", -6.0, 3.0)
 	skid.stream_paused = true
 	engine_lo.stream_paused = true
@@ -142,6 +156,12 @@ func is_car() -> bool:
 func kind_name() -> String:
 	if sports:
 		return ["Supercar", "Muscle car"][style % 2]
+	if style == Model.SWAT:
+		return "SWAT van"
+	if style == Model.UNMARKED:
+		return "Unmarked car"
+	if style == Model.CASH_VAN:
+		return "Cash van"
 	if police:
 		return "Police car"
 	return ["Sedan", "Hatchback", "SUV", "Pickup"][style % 4]
@@ -295,9 +315,9 @@ func _drive(thr: float, steer_in: float, hand: bool, delta: float) -> void:
 		rpm = move_toward(rpm, target_rpm, red * 2.5 * delta)
 		if thr < 0.0 and not braking and v_long > -6.5:
 			drive = thr * 2.8
-	accel = drive
+	accel = drive * (1.0 - 0.5 * flat)
 	# Resistance: air drag, rolling, engine braking when off the throttle
-	var resist: float = spec.drag * v_long * v_long + 0.15
+	var resist: float = spec.drag * v_long * v_long + 0.15 + flat * (1.2 + absf(v_long) * 0.06)
 	if absf(thr) < 0.05 and gear > 0:
 		resist += 0.45 * rpm / red
 	if braking:
@@ -319,9 +339,13 @@ func _drive(thr: float, steer_in: float, hand: bool, delta: float) -> void:
 	# Steering: real steering angle, smaller at speed; turning limited by grip
 	var max_angle := _max_angle(v_long)
 	# The player's car answers the wheel a little quicker than the traffic
+	if flat > 0.0 and absf(v_long) > 2.0:
+		# Shredded tyres: the car wanders and shudders
+		steer_in = clampf(steer_in + sin(Game.now() * 2.3) * 0.25 * flat, -1.0, 1.0)
 	steer = move_toward(steer, steer_in, (3.2 if driver == "player" else 2.6) * delta)
 	var yaw_rate := v_long * tan(steer * max_angle) / wheelbase
-	var grip: float = spec.grip
+	# Wet roads (rain) and shredded tyres hold less
+	var grip: float = spec.grip * (1.0 - 0.38 * Game.wet) * (1.0 - 0.4 * flat)
 	if hand:
 		grip *= 0.3
 		yaw_rate *= 1.6
@@ -435,7 +459,7 @@ func _run_over(fwd: Vector3) -> void:
 		if n.global_position.distance_squared_to(front) < 4.84:
 			n.take_damage(absf(speed) * 7.0, Game.player if driver == "player" else self)
 	var p := Game.player
-	if driver != "player" and p and not p.dead and p.vehicle == null:
+	if driver != "player" and p and not p.dead and p.in_car() == null:
 		if p.global_position.distance_to(front) < 2.0:
 			p.take_damage(absf(speed) * 3.0, self)
 	if driver == "player":
@@ -841,7 +865,7 @@ func _ai_police(delta: float) -> Vector3:
 		reverse_t -= delta
 		return Vector3(-1, -_steer_to(to), 0)
 	# On foot and close: stop and send the officers out
-	if Game.player.vehicle == null and d < 16.0:
+	if Game.player.in_car() == null and d < 16.0:
 		if absf(speed) < 1.0 and not deployed:
 			_deploy()
 		return Vector3(0, 0, 1)
@@ -898,6 +922,18 @@ func _steer_to(to: Vector3) -> float:
 	var want := atan2(-to.x, -to.z)
 	var diff := wrapf(want - global_rotation.y, -PI, PI)
 	return clampf(diff * 2.0, -1.0, 1.0)
+
+
+## Over a spike strip: the tyres are done for (until the car is fixed).
+func puncture() -> void:
+	if flat > 0.0 or wrecked:
+		return
+	flat = 1.0
+	Sfx.play("clang", global_position, 0.0, 1.8, 10.0)
+	Sfx.play("shotgun", global_position, -6.0, 1.6, 10.0)
+	if driver == "player":
+		Game.say("Spike strip! Your tyres are shredded: the car is slow and wanders. Get another one.")
+		Game.hud.big_text("TYRES SHREDDED", 1.5)
 
 
 func _deploy() -> void:
@@ -983,6 +1019,12 @@ func exit_point() -> Vector3:
 func take_damage(amount: float, src: Node, _pos = null) -> void:
 	if wrecked:
 		return
+	var p := Game.player
+	if p and p.ride == self and src != p and src != self:
+		# Riding along, leaning out of the window: some of it gets us
+		p.take_damage(amount * 0.3, self)
+	if style == Model.CASH_VAN and Game.story and Net.caused_by_me(src):
+		Game.story.heists.van_hit(self)
 	if not Net.owns(self):
 		# Another player's car: their game keeps track of its damage
 		if Net.caused_by_me(src):

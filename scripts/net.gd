@@ -35,7 +35,7 @@ extends Node
 const PORT := 24565
 const MAX_PLAYERS := 6
 const TEAM_SIZE := 3
-const VERSION := 11
+const VERSION := 12
 const SEND_RATE := 20.0
 # Robbers wear warm colours, cops are told apart by blue name tags
 const SLOT_COLORS := [Color(0.92, 0.32, 0.22), Color(0.98, 0.62, 0.15), Color(0.72, 0.32, 0.88),
@@ -411,10 +411,12 @@ func world_built() -> void:
 		c.call()
 	_pending.clear()
 	_ready_to_play.rpc()
-	if "nettest" in OS.get_cmdline_user_args():
-		var t := Node.new()
-		t.set_script(load("res://tests/net_test.gd"))
-		Game.world.add_child(t)
+	for a in OS.get_cmdline_user_args():
+		if a == "nettest" or a.begins_with("nettest="):
+			# (nettest=ride runs tests/ride_test.gd instead)
+			var t := Node.new()
+			t.set_script(load("res://tests/%s_test.gd" % (a.substr(8) if "=" in a else "net")))
+			Game.world.add_child(t)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -424,6 +426,8 @@ func _ready_to_play() -> void:
 		_pending.append(_ready_to_play.bind())
 		return
 	var id := multiplayer.get_remote_sender_id()
+	if is_host and Game.sky:
+		_sky.rpc_id(id, Game.clock, Game.sky.rain_target, Game.wet)
 	if Game.story:
 		for i in Game.story.estate.owned_by_me():
 			_estate.rpc_id(id, i, my_name)
@@ -448,6 +452,8 @@ static func kind_of(v: Node) -> String:
 		return "tank"
 	if v.has_method("is_jet"):
 		return "jet"
+	if v.has_method("is_heli"):
+		return "heli"
 	if v.has_method("is_plane"):
 		return "plane"
 	if v.police:
@@ -474,6 +480,26 @@ func caused_by_me(src: Node) -> bool:
 	return p != null and (src == p or (p.vehicle != null and src == p.vehicle))
 
 
+## The other player driving v (null if nobody else is).
+func driver_of(v: Node) -> Node:
+	return _in_seat(v, "")
+
+
+## The other player riding along in v's passenger seat (null if it's free).
+func rider_of(v: Node) -> Node:
+	return _in_seat(v, "r:")
+
+
+func _in_seat(v: Node, prefix: String) -> Node:
+	if not active or v == null or not is_instance_valid(v) or v.net_key == "":
+		return null
+	for id in puppets:
+		var pup = puppets[id]
+		if is_instance_valid(pup) and not pup.dead and pup.vkey == prefix + v.net_key:
+			return pup
+	return null
+
+
 func occupied_by_other(v: Node) -> bool:
 	if not active or v.net_key == "":
 		return false
@@ -498,6 +524,8 @@ func _physics_process(delta: float) -> void:
 		vkey = p.vehicle.net_key
 	if p.seat and is_instance_valid(p.seat):
 		vkey = "p:" + p.seat.net_key     # in the back seat (not driving it)
+	if p.ride and is_instance_valid(p.ride):
+		vkey = "r:" + p.ride.net_key     # riding along in the passenger seat
 	# Flags: aiming, dead, parachute, wanted stars (3 bits), which weapon (3 bits),
 	# hands up, handcuffed, sitting or lying down (the seat is found from the position)
 	var flags: int = (1 if p.aiming else 0) | (2 if p.dead else 0) | (4 if p.parachute else 0) \
@@ -602,7 +630,7 @@ func _wreck(key: String) -> void:
 		return
 	var v = vehicles.get(key)
 	if v != null and is_instance_valid(v) and not v.wrecked:
-		if Game.player and Game.player.vehicle == v:
+		if Game.player and (Game.player.vehicle == v or Game.player.ride == v):
 			Game.player.die()
 		v.net_wreck()
 
@@ -664,10 +692,36 @@ func report_death(busted: bool) -> void:
 ## star. Bringing them in alive pays better than shooting them.
 @rpc("any_peer", "call_remote", "reliable")
 func _bounty(loot: int, who: String, stars: int, alive := false) -> void:
-	var reward := loot + (400 + stars * 200 if alive else 150 + stars * 100)
-	Game.add_money(reward, ("Booked %s" if alive else "Busted %s") % who)
+	# A real player: worth several times an AI crook, more the more wanted they were
+	var reward: int = Game.story.police.real_reward(loot, stars, alive)
+	Game.add_money(reward, ("Booked %s (real player, %d stars)" if alive else "Busted %s (real player, %d stars)") % [who, stars])
+	Game.story.police.earn(3 if alive else 1, ("booked " if alive else "took down ") + who)
+	Game.story.police.city_event(10.0 if alive else 4.0)
 	if Game.hud:
 		Game.hud.big_text(("BOOKED %s" if alive else "BUSTED %s") % who.to_upper(), 2.5)
+
+
+# ---------------------------------------------------------------- city safety (police.gd)
+
+func safety_event(amount: float) -> void:
+	if active:
+		_safety_event.rpc_id(1, amount)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _safety_event(amount: float) -> void:
+	if is_host and Game.story:
+		Game.story.police._apply(amount)
+
+
+func send_safety(v: float) -> void:
+	_safety.rpc(v)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered", 1)
+func _safety(v: float) -> void:
+	if world_ready and Game.story:
+		Game.story.police.safety_from_host(v)
 
 
 # ---------------------------------------------------------------- police work
@@ -780,6 +834,61 @@ func _estate(i: int, who: String) -> void:
 		Game.story.estate.set_owner_of(i, multiplayer.get_remote_sender_id(), who)
 
 
+# ---------------------------------------------------------------- time and weather
+
+func send_sky(clock: float, target: float, wet: float) -> void:
+	if active and is_host:
+		_sky.rpc(clock, target, wet)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered", 1)
+func _sky(clock: float, target: float, wet: float) -> void:
+	if Game.sky:
+		Game.sky.from_host(clock, target, wet)
+
+
+# ---------------------------------------------------------------- heists
+
+## The cash van's back doors gave (the host's van): bags for everybody.
+func van_opened(key: String) -> void:
+	if active:
+		_van_opened.rpc(key)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _van_opened(key: String) -> void:
+	if not world_ready:
+		_pending.append(_van_opened.bind(key))
+		return
+	var v = vehicles.get(key)
+	if v != null and is_instance_valid(v) and Game.story:
+		Game.story.heists.open_van(v)
+
+
+## We grabbed a bag of cash: it's gone for the others.
+func bag_taken(id: String) -> void:
+	if active:
+		_bag_taken.rpc(id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _bag_taken(id: String) -> void:
+	if Game.story:
+		Game.story.heists.bag_gone(id)
+
+
+## The dealers' stash was cleaned out (by a robber) or seized (by a cop).
+func stash_taken() -> void:
+	if active:
+		_stash_taken.rpc()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _stash_taken() -> void:
+	if Game.story:
+		Game.story.heists.stash_taken()
+
+
 ## A vehicle went into the hangar: gone for everybody.
 func remove_vehicle(v: Node3D) -> void:
 	if active and v.net_key != "":
@@ -792,7 +901,7 @@ func _unspawn(key: String) -> void:
 	var v = vehicles.get(key)
 	vehicles.erase(key)
 	if v != null and is_instance_valid(v):
-		if Game.player and Game.player.vehicle == v:
+		if Game.player and Game.player.in_car() == v:
 			Game.player.exit_vehicle()
 		v.queue_free()
 

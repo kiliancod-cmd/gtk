@@ -115,7 +115,8 @@ func _arrest(p) -> void:
 		if t == 1.0:
 			await _shot("41_arrest")
 	print("[life] stood still: arrested=%s after %.1fs, money=%d, shot at=%s" % [p.global_position.distance_to(Game.city.PRISON_GATE) < 10.0, t, Game.money, p.health < h0])
-	cop.queue_free()
+	if is_instance_valid(cop):
+		cop.queue_free()   # (the city may already have cleared him away)
 	# Running away works: a cop on foot is slower than a sprinting convict
 	Game.heat = 1.5
 	Game.last_crime = Game.now()

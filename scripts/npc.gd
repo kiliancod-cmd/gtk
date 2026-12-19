@@ -33,7 +33,7 @@ var threat := Vector3.ZERO
 var shoot_cd := 1.0
 var cash := 0
 var stuck_t := 0.0
-var role := "ped"     # ped | clerk | suspect | soldier | dealer
+var role := "ped"     # ped | clerk | suspect | soldier | dealer | guard (the dealers' stash)
 var home := Vector3.ZERO      # soldier, dealer: their post
 var home_yaw := 0.0
 var seat_car: Node3D = null   # suspect in the back of this car
@@ -68,13 +68,19 @@ func _ready() -> void:
 		model.build(Color(0.18, 0.28, 0.55), Color(0.1, 0.12, 0.2), SKINS.pick_random(), HAIRS.pick_random(), Color(0.1, 0.12, 0.25))
 		health = 80.0
 		speed = 1.5
-	elif role == "soldier":
-		add_to_group("soldier")
-		var olive := Color(0.32, 0.37, 0.24)
-		model.build(olive, olive.darkened(0.25), SKINS.pick_random(), HAIRS.pick_random(), Color(0.27, 0.31, 0.2))
-		health = 120.0
+	elif role == "soldier" or role == "guard":
+		add_to_group(role)
+		if role == "guard":
+			# Leather jackets and sunglasses-dark caps; the dealers pay them well
+			model.build(Color(0.14, 0.12, 0.11), Color(0.2, 0.2, 0.24), SKINS.pick_random(), HAIRS.pick_random(), Color(0.08, 0.08, 0.09))
+			health = 90.0
+			cash = randi_range(150, 350)
+		else:
+			var olive := Color(0.32, 0.37, 0.24)
+			model.build(olive, olive.darkened(0.25), SKINS.pick_random(), HAIRS.pick_random(), Color(0.27, 0.31, 0.2))
+			health = 120.0
 		speed = 1.6
-		model.set_weapon("ar15")
+		model.set_weapon("ar15" if role == "soldier" or randf() < 0.4 else "shotgun")
 		model.set_gun(true)
 		model.step.connect(_on_step)
 		home = global_position
@@ -161,7 +167,7 @@ func _physics_process(delta: float) -> void:
 	if role == "suspect":
 		_suspect(delta)
 		return
-	if role == "soldier":
+	if role == "soldier" or role == "guard":
 		_soldier(delta)
 		return
 	if role == "dealer":
@@ -178,7 +184,7 @@ func _physics_process(delta: float) -> void:
 	var move := Vector3.ZERO
 	var spd := speed
 	if is_cop and state != "chase" and Game.stars() > 0 and Game.player_alive():
-		if global_position.distance_to(Game.player_body().global_position) < 90.0:
+		if global_position.distance_to(Game.player_body().global_position) < 90.0 * (1.0 - 0.4 * Game.darkness):
 			state = "chase"
 	match state:
 		"clerk", "cower", "held":
@@ -257,7 +263,7 @@ func _chase(delta: float) -> void:
 	var to := aim_at - global_position
 	to.y = 0
 	var d := to.length()
-	if Game.player.hands_up and Game.player.vehicle == null:
+	if Game.player.hands_up and Game.player.in_car() == null:
 		# They gave up: walk over, gun on them, and cuff them
 		model.aiming = true
 		_move(to.normalized() if d > 1.8 else Vector3.ZERO, 4.0, delta)
@@ -269,7 +275,7 @@ func _chase(delta: float) -> void:
 	# Low wanted level and they're not fighting back: arrest, don't shoot
 	var p := Game.player
 	var fighting: bool = Game.stars() >= 3 or Game.now() - Game.resist_t < 20.0
-	if not fighting and p.vehicle == null:
+	if not fighting and p.in_car() == null:
 		model.aiming = d < 10.0
 		_move(to.normalized() if d > 1.3 else Vector3.ZERO, 5.6, delta)
 		model.rotation.y = lerp_angle(model.rotation.y, atan2(-to.x, -to.z), 0.3)
@@ -321,7 +327,7 @@ func panic(from: Vector3) -> void:
 		if not dead and state == "clerk":
 			cower()
 		return
-	if dead or is_cop or state == "handsup" or role == "soldier" or role == "dealer":
+	if dead or is_cop or state == "handsup" or role == "soldier" or role == "dealer" or role == "guard":
 		return
 	if role == "suspect":
 		if state == "walk":
@@ -369,6 +375,8 @@ func take_damage(amount: float, src: Node, pos = null) -> void:
 			Game.crime(1.0, "Assaulting an officer")
 		if role == "soldier" and Game.story:
 			Game.story.soldier_hurt()
+		if role == "guard" and Game.story:
+			Game.story.heists.guards_hurt()
 	if health <= 0.0:
 		_die(src)
 		_gore(amount, src, pos)
@@ -401,6 +409,8 @@ func _die(src: Node) -> void:
 	if src == Game.player or (src != null and src == Game.player.vehicle):
 		if role == "soldier":
 			Game.crime(1.5, "Soldier down!", "Soldier killed at the air base")
+		elif role == "guard":
+			pass    # nobody calls the police about the dealers' muscle
 		else:
 			Game.crime(1.5 if is_cop else 1.0, "Officer down!" if is_cop else "")
 	if cash > 0:
@@ -474,10 +484,10 @@ func _suspect(delta: float) -> void:
 			var to := p.global_position - global_position
 			to.y = 0
 			var d := to.length()
-			if p.vehicle == null and d > 25.0:
+			if p.in_car() == null and d > 25.0:
 				global_position = p.global_position - to.normalized() * 2.0
 				return
-			_move(to.normalized() if d > 2.0 and p.vehicle == null else Vector3.ZERO, clampf(d * 1.6, 1.5, 7.0), delta)
+			_move(to.normalized() if d > 2.0 and p.in_car() == null else Vector3.ZERO, clampf(d * 1.6, 1.5, 7.0), delta)
 			return
 		"surrender":
 			_move(Vector3.ZERO, 0.0, delta)
@@ -490,7 +500,7 @@ func _suspect(delta: float) -> void:
 			return
 	var body := Game.player_body()
 	var cop_d := global_position.distance_to(body.global_position)
-	var held: bool = Net.my_team == "cop" and not p.dead and p.vehicle == null and p.aiming and cop_d < 25.0 and _in_sights()
+	var held: bool = Net.my_team == "cop" and not p.dead and p.in_car() == null and p.aiming and cop_d < 25.0 and _in_sights()
 	_aim_t = _aim_t + delta if held else maxf(_aim_t - delta, 0.0)
 	if health <= 25.0 or (_aim_t > 1.0 and (randf() < 0.7 or health < 40.0)):
 		_surrender()
@@ -622,7 +632,9 @@ func to_jail(at: Vector3) -> void:
 func _soldier(delta: float) -> void:
 	shoot_cd -= delta
 	var tgt := Game.player_body()
-	var hostile: bool = Game.story != null and Game.story.base_hostile() and Game.player_alive()
+	var hostile: bool = Game.story != null and Game.player_alive() \
+		and (Game.story.heists.guards_hostile() if role == "guard" else Game.story.base_hostile())
+	var guard := role == "guard"
 	var aim_at := tgt.global_position + Vector3.UP * 1.0
 	var to := aim_at - global_position
 	to.y = 0
@@ -633,21 +645,21 @@ func _soldier(delta: float) -> void:
 		model.aiming = true
 		model.rotation.y = lerp_angle(model.rotation.y, atan2(-to.x, -to.z), 0.3)
 		# Go after them a little way, never far from the post
-		if d > 30.0 and home.distance_to(global_position) < 35.0:
+		if d > (14.0 if guard else 30.0) and home.distance_to(global_position) < (22.0 if guard else 35.0):
 			move = to.normalized()
 		_move(move, 4.5, delta)
 		model.rotation.y = lerp_angle(model.rotation.y, atan2(-to.x, -to.z), 0.3)
-		if shoot_cd <= 0.0 and d < 90.0:
-			shoot_cd = randf_range(0.35, 0.6)
+		if shoot_cd <= 0.0 and d < (55.0 if guard else 90.0):
+			shoot_cd = randf_range(0.6, 1.1) if guard else randf_range(0.35, 0.6)
 			var muzzle := global_position + Vector3.UP * 1.45
 			var hit := Game.ray(muzzle, aim_at, [get_rid()])
 			if hit and (hit.collider == tgt or hit.collider == Game.player):
 				var miss := Vector3(randf_range(-2, 2), randf_range(-0.5, 2), randf_range(-2, 2))
 				if randf() < 0.35:
 					miss = Vector3.ZERO
-					tgt.take_damage(9.0 if tgt == Game.player else 14.0, self, aim_at)
+					tgt.take_damage((7.0 if guard else 9.0) if tgt == Game.player else 14.0, self, aim_at)
 				Game.tracer(muzzle, aim_at + miss, Color(1, 0.8, 0.45))
-				Sfx.play("ar15", muzzle, -1.0, 1.05, 18.0)
+				Sfx.play("ar15" if model.gun_id == "ar15" else "shotgun", muzzle, -1.0, 1.05, 18.0)
 		return
 	model.aiming = false
 	var back := home - global_position

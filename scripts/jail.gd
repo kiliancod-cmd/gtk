@@ -158,8 +158,10 @@ func state_from(peer: int, r: float, l: float) -> void:
 ## The convict talked (Net._confessed).
 func confession(peer: int, stars: int) -> void:
 	var who: String = cells[peer].name if cells.has(peer) else "The convict"
-	var bonus := 300 + stars * 150
+	var bonus := 500 + stars * 250
 	Game.add_money(bonus, "%s confessed" % who)
+	Game.story.police.earn(1, "a confession")
+	Game.story.police.city_event(2.0)
 	Game.hud.big_text("CONFESSION", 2.5)
 	_done(peer, true)
 
@@ -206,7 +208,7 @@ func _waiting() -> Variant:
 
 func _near_bay() -> bool:
 	var p := Game.player
-	if p.vehicle:
+	if p.in_car():
 		return false
 	var r: Rect2 = Game.city.booking
 	return r.grow(2.0).has_point(Vector2(p.global_position.x, p.global_position.z))
@@ -319,6 +321,7 @@ func key(k: int) -> bool:
 		c.resist = maxf(0.0, c.resist - drop)
 		if c.resist <= 0.0:
 			Game.add_money(NPC_BONUS, "The suspect confessed")
+			Game.story.police.earn(1, "a confession")
 			Game.hud.big_text("CONFESSION", 2.5)
 			_done(visiting, true)
 	else:

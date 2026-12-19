@@ -9,6 +9,7 @@ var _from := Vector3.ZERO
 var _to := Vector3.ZERO
 var _fly := -1.0
 var _fly_time := 0.7
+var on_taken := Callable()    # (heist bags: tell the other players it's gone)
 
 
 func _ready() -> void:
@@ -39,6 +40,8 @@ func _on_body(b: Node) -> void:
 	if b == Game.player and not Game.player.dead:
 		Game.add_money(amount, "picked up")
 		Sfx.play_ui("cash", -6.0)
+		if on_taken.is_valid():
+			on_taken.call()
 		queue_free()
 
 

@@ -26,6 +26,8 @@ const STATION_BLOCK := Vector2i(2, 1)        # the police station fills this blo
 const DEALER_BLOCK := Vector2i(3, 8)         # Cubeburg Motors
 const GUN_BLOCKS := [Vector2i(1, 6), Vector2i(8, 8)]   # Cubeburg Arms (one near the prison road)
 const REALTY_BLOCK := Vector2i(5, 7)         # Cubeburg Realty: the three hideouts are sold here
+const BANK_BLOCK := Vector2i(6, 5)           # Cubeburg Savings Bank (the vault heist)
+const STASH := Rect2(118.0, -44.0, 30.0, 36.0)   # the dealers' stash: a guarded yard north of the city (x, z)
 const DEALER_CORNERS := [Vector2i(10, 3), Vector2i(2, 9), Vector2i(7, 11)]   # street drug dealers (near these crossings)
 const CLINIC := Vector2i(12, 12)             # sidewalk corner where the clinic patches you up
 const LOBBY := Vector3(-460.0, 0, 60.0)      # the waiting room
@@ -60,7 +62,7 @@ const SHOPS := [
 	["Quik Mart", Vector2i(300, 800)], ["Corner Deli", Vector2i(200, 600)],
 	["Gold & Gems", Vector2i(1200, 3000)], ["Burger Barn", Vector2i(250, 700)],
 	["Liquor Lot", Vector2i(400, 1000)], ["Pawn Palace", Vector2i(600, 1500)],
-	["Gas & Go", Vector2i(300, 900)], ["Cubeburg Savings", Vector2i(2000, 5000)],
+	["Gas & Go", Vector2i(300, 900)], ["Quick Cash Loans", Vector2i(2000, 5000)],
 	["Pizza Cube", Vector2i(250, 650)], ["Pharma+", Vector2i(400, 1100)],
 ]
 const FLOWERS := [Color(0.95, 0.3, 0.35), Color(1.0, 0.85, 0.2), Color(0.75, 0.4, 0.9), Color(1.0, 0.6, 0.8), Color(1, 1, 1)]
@@ -78,12 +80,18 @@ var _lamp_shape: BoxShape3D
 var _lamp_anim: Array = []    # lamps still swaying after a knock
 var houses: Array = []        # {door, out, b}: front doors you can break in through
 var chop_guy: Array = []      # [position, yaw] of the man at Rusty's
+var stash_spot := Vector3.ZERO  # the crates of product in the dealers' stash
+var stash_posts: Array = []   # [position, yaw] of its armed guards
+var stash_crates: Node3D      # (hidden while it's been cleaned out)
 var cop_spots: Array = []     # [position, yaw] of the cruisers at the station
 var dealer_spots: Array = []  # [position, yaw, sports, style, price] of the cars for sale
 var booking := Rect2()        # the station's booking bay (x, z)
 var properties: Array = []    # {name, price, rect (inside), door, sign}
 var soldier_posts: Array = [] # [position, yaw] of the guards at the air base gate
 var station_door := Vector3.ZERO
+var quartermaster := Vector3.ZERO     # the police shop's window at the station
+var motor_pool: Array = []            # [position, yaw]: where bought police vehicles wait
+var helipad := Vector3.ZERO           # on the station roof
 var plane_shop_spots: Array = []   # where a plane you buy is parked, nose to the runway
 var dealer_posts: Array = []       # [position, yaw] of the street drug dealers
 var landmarks: Array = []          # {kind, pos, name}: what the maps show
@@ -108,6 +116,7 @@ func generate(seed_value: int) -> void:
 	_hangar()
 	_plane_shop()
 	_chop_shop()
+	_dealer_stash()
 	_jail()
 	_dealer_posts()
 	_mesh_buildings()
@@ -384,7 +393,8 @@ func _block(bx: int, bz: int) -> void:
 	var district := _district(bx, bz)
 	var gun_shop := Vector2i(bx, bz) in GUN_BLOCKS
 	var realty := Vector2i(bx, bz) == REALTY_BLOCK
-	var keep := (bx == NB / 2 and bz == NB / 2) or gun_shop or realty
+	var bank := Vector2i(bx, bz) == BANK_BLOCK
+	var keep := (bx == NB / 2 and bz == NB / 2) or gun_shop or realty or bank
 	_deco(Vector3(w, 0.05, w), center + Vector3(0, 0.025, 0), Color(0.62, 0.62, 0.6))
 	if Vector2i(bx, bz) == STATION_BLOCK:
 		_station(x0, z0, w)
@@ -440,9 +450,9 @@ func _block(bx: int, bz: int) -> void:
 		var b := _lot_building(lot, district, dist)
 		var north: bool = lot.position.y == lz
 		# Buildings on the north edge of the block can hold a shop facing the street
-		if (gun_shop or realty) and north and not shop_done:
+		if (gun_shop or realty or bank) and north and not shop_done:
 			shop_done = true
-			_shop(b, Vector2i(int(b.size_m.x), int(b.size_m.z)), gun_shop, realty)
+			_shop(b, Vector2i(int(b.size_m.x), int(b.size_m.z)), gun_shop, realty, bank)
 		elif not shop_done and north and b.size_m.y >= 6 and rng.randf() < 0.5:
 			shop_done = true
 			_shop(b, Vector2i(int(b.size_m.x), int(b.size_m.z)))
@@ -583,9 +593,11 @@ func _stepped_roof(b: Node3D, roof: Color) -> void:
 		i += 1
 
 
-func _shop(b: Node3D, sxz: Vector2i, guns := false, realty := false) -> void:
+func _shop(b: Node3D, sxz: Vector2i, guns := false, realty := false, bank := false) -> void:
 	var info: Array = ["Cubeburg Arms", Vector2i.ZERO] if guns else (["Cubeburg Realty", Vector2i.ZERO] if realty else SHOPS[_shop_i % SHOPS.size()])
-	if not guns and not realty:
+	if bank:
+		info = ["Cubeburg Savings Bank", Vector2i.ZERO]
+	if not guns and not realty and not bank:
 		_shop_i += 1
 	var mid := sxz.x / 2.0
 	# Everything below is in half-metre voxels
@@ -616,17 +628,25 @@ func _shop(b: Node3D, sxz: Vector2i, guns := false, realty := false) -> void:
 		lbl.modulate = Color(0.6, 1.0, 0.75)
 		var sub := _sign("HOMES  ·  HIDEOUTS  ·  NO QUESTIONS ASKED", b.position + Vector3(mid, 3.6, -0.12), PI, 40, Color(1, 1, 0.9), 0.01)
 		sub.outline_size = 8
+	if bank:
+		awning = Color(0.1, 0.22, 0.18)
+		lbl.modulate = Color(1.0, 0.85, 0.35)
+		var bsub := _sign("SAVINGS  ·  LOANS  ·  SAFE DEPOSIT", b.position + Vector3(mid, 3.6, -0.12), PI, 40, Color(1, 0.95, 0.8), 0.01)
+		bsub.outline_size = 8
+		for s in [-1.0, 1.0]:
+			_deco(Vector3(0.6, 4.2, 0.6), b.position + Vector3(mid + s * 4.2, 2.1, -0.35), Color(0.9, 0.88, 0.82))
 	_deco(Vector3(7, 0.3, 1.4), b.position + Vector3(mid, 4.0, -0.7), awning)
 	var s := Store.new()
 	s.store_name = info[0]
 	s.payout = info[1]
 	s.guns = guns
 	s.realty = realty
+	s.bank = bank
 	s.w = (rx1 - rx0 + 1) * 0.5
 	s.d = rz1 * 0.5
 	s.position = b.position + Vector3((rx0 + rx1 + 1) * 0.25, 0, (1 + rz1 + 1) * 0.25)
 	add_child(s)
-	landmarks.append({"kind": "guns" if guns else ("realty" if realty else "shop"), "pos": b.position + Vector3(mid, 0, 0), "name": info[0]})
+	landmarks.append({"kind": "bank" if bank else ("guns" if guns else ("realty" if realty else "shop")), "pos": b.position + Vector3(mid, 0, 0), "name": info[0] + (" (vault heist)" if bank else "")})
 
 
 # ---------------------------------------------------------------- parks and plazas
@@ -782,7 +802,7 @@ func _lamp(p: Vector3, out: Vector3) -> void:
 	cs.position = p + Vector3(0, 3.0, 0)
 	cs.set_meta("lamp", lamps.size())
 	_lamp_body.add_child(cs)
-	lamps.append({"p": p, "parts": parts, "shape": cs, "down": false, "lean": 0.0, "target": 0.0, "axis": Vector3.RIGHT,
+	lamps.append({"p": p, "head": p + out * 1.5 + Vector3(0, 5.5, 0), "parts": parts, "shape": cs, "down": false, "lean": 0.0, "target": 0.0, "axis": Vector3.RIGHT,
 		"wob": 0.0, "t": 0.0, "last": -10.0})
 
 
@@ -1069,6 +1089,28 @@ func _station(x0: float, z0: float, w: float) -> void:
 	station_door = Vector3(x0 + 24, 0, z0 + 13.1)
 	_deco(Vector3(2.6, 2.6, 0.12), station_door + Vector3(0, 1.3, 0), Color(0.22, 0.28, 0.38))
 	_deco(Vector3(2.4, 0.3, 0.3), station_door + Vector3(0, 2.8, 0.1), blue, true)
+	# The quartermaster's window, west of the door
+	quartermaster = Vector3(x0 + 8.0, 0, z0 + 14.2)
+	_deco(Vector3(2.4, 1.4, 0.1), Vector3(x0 + 8.0, 1.6, z0 + 13.1), Color(0.55, 0.75, 0.9), true)
+	_deco(Vector3(2.8, 0.12, 0.6), Vector3(x0 + 8.0, 1.0, z0 + 13.35), Color(0.35, 0.37, 0.42))
+	_deco(Vector3(2.8, 0.4, 0.12), Vector3(x0 + 8.0, 2.6, z0 + 13.15), blue)
+	var ql := Label3D.new()
+	ql.text = "QUARTERMASTER"
+	ql.font_size = 64
+	ql.pixel_size = 0.008
+	ql.outline_size = 8
+	ql.modulate = Color(0.95, 0.97, 1.0)
+	ql.position = Vector3(x0 + 8.0, 2.6, z0 + 13.23)
+	add_child(ql)
+	motor_pool = [Vector3(x0 + 10.0, 0.3, z0 + 26.0), PI / 2]
+	# A helipad on the roof
+	helipad = Vector3(x0 + 14.0, 9.05, z0 + 7.5)
+	_deco(Vector3(8.0, 0.06, 8.0), helipad + Vector3(0, -0.02, 0), Color(0.22, 0.23, 0.26))
+	_deco(Vector3(0.5, 0.07, 3.2), helipad + Vector3(-0.8, 0.0, 0), Color(0.95, 0.85, 0.15))
+	_deco(Vector3(0.5, 0.07, 3.2), helipad + Vector3(0.8, 0.0, 0), Color(0.95, 0.85, 0.15))
+	_deco(Vector3(1.6, 0.07, 0.5), helipad, Color(0.95, 0.85, 0.15))
+	for k in 4:
+		_deco(Vector3(0.3, 0.2, 0.3), helipad + Vector3(3.6 if k < 2 else -3.6, 0.1, 3.6 if k % 2 == 0 else -3.6), Color(1.0, 0.75, 0.2), true)
 	# Flag pole on the corner
 	_deco(Vector3(0.14, 9, 0.14), Vector3(x0 + 1.0, 4.5, z0 + 27.0), Color(0.8, 0.8, 0.82))
 	_deco(Vector3(0.05, 1.2, 1.9), Vector3(x0 + 1.0, 8.2, z0 + 26.0), blue)
@@ -1337,6 +1379,14 @@ func _property(x0: float, z0: float, w: float, i: int) -> void:
 	var tag := _sign("FOR SALE\nCubeburg Realty", door + Vector3(-3.0, 1.6, -1.2), PI, 56, Color(0.55, 1.0, 0.55), 0.01)
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_deco(Vector3(0.1, 1.3, 0.1), door + Vector3(-3.0, 0.65, -1.2), Color(0.5, 0.4, 0.3))
+	# The garage: a painted bay at the kerb out front (estate.gd), with a sign
+	var bay := Vector3(door.x + 6.0, 0, z0 - 1.1)
+	for s in [-1.0, 1.0]:
+		_deco(Vector3(5.6, 0.03, 0.12), bay + Vector3(0, 0.02, s * 1.25), Color(0.95, 0.95, 0.92))
+		_deco(Vector3(0.12, 0.03, 2.5), bay + Vector3(s * 2.8, 0.02, 0), Color(0.95, 0.95, 0.92))
+	_deco(Vector3(0.1, 2.2, 0.1), bay + Vector3(3.3, 1.1, 1.6), Color(0.3, 0.3, 0.32))
+	_deco(Vector3(1.3, 0.6, 0.06), bay + Vector3(3.3, 2.0, 1.6), Color(0.15, 0.3, 0.6))
+	_sign("GARAGE\nresidents only", bay + Vector3(3.3, 2.0, 1.56), PI, 34, Color(1, 1, 1), 0.01)
 	properties[i] = ({"name": spec[0], "price": spec[2], "rect": rect, "door": door, "sign": tag,
 		"gate": _locked_door(door, i)})
 
@@ -1884,6 +1934,7 @@ func _landmarks() -> void:
 	landmarks.append({"kind": "planes", "pos": Vector3(PLANE_SHOP.get_center().x, 0, PLANE_SHOP.position.y), "name": "Cubeburg Aviation"})
 	landmarks.append({"kind": "hangar", "pos": Vector3(HANGAR_RECT.position.x, 0, HANGAR_RECT.get_center().y), "name": "Private hangar"})
 	landmarks.append({"kind": "chop", "pos": Vector3(CHOP.get_center().x, 0, CHOP.end.y), "name": "Rusty's Auto"})
+	landmarks.append({"kind": "stash", "pos": Vector3(STASH.get_center().x, 0, STASH.end.y), "name": "Dealers' stash (heist, guarded)"})
 	landmarks.append({"kind": "base", "pos": Vector3(GATE_X, 0, BASE_Z), "name": "Air base"})
 	for i in properties.size():
 		landmarks.append({"kind": "property", "pos": properties[i].door, "name": properties[i].name, "i": i})
@@ -1897,6 +1948,74 @@ func _landmarks() -> void:
 ## a stolen car in (or onto the yard in front) and Rusty pays a little for it,
 ## no questions asked (story.gd). Grimy walls, a car lift, a half stripped car,
 ## tyres, oil drums and a hand-painted CASH FOR CARS board by the road.
+## The dealers' stash: a fenced yard with a gate on the road, a shed at the
+## back with the crates of product, a container and a floodlight. Armed
+## guards (heists.gd) watch it.
+func _dealer_stash() -> void:
+	var xa := STASH.position.x
+	var xb := STASH.end.x
+	var za := STASH.position.y
+	var zb := STASH.end.y
+	var mid := (xa + xb) * 0.5
+	var fence := Color(0.55, 0.57, 0.58)
+	_deco(Vector3(xb - xa, 0.05, zb - za), Vector3(mid, 0.025, (za + zb) * 0.5), Color(0.38, 0.37, 0.35))
+	_deco(Vector3(8.0, 0.05, 2.0), Vector3(mid, 0.03, zb + 1.0), Color(0.38, 0.37, 0.35))
+	# Fence: posts, rails and an invisible wall; the gate on the south side
+	var gate := 7.0
+	var runs := [[Vector3(xa, 0, za), Vector3(xb, 0, za)], [Vector3(xa, 0, za), Vector3(xa, 0, zb)], [Vector3(xb, 0, za), Vector3(xb, 0, zb)],
+		[Vector3(xa, 0, zb), Vector3(mid - gate / 2, 0, zb)], [Vector3(mid + gate / 2, 0, zb), Vector3(xb, 0, zb)]]
+	for r in runs:
+		var a: Vector3 = r[0]
+		var b: Vector3 = r[1]
+		var len := a.distance_to(b)
+		var c := (a + b) * 0.5
+		var along_x := absf(b.x - a.x) > 0.1
+		_collider(Vector3(len if along_x else 0.15, 2.6, 0.15 if along_x else len), c + Vector3.UP * 1.3)
+		for y in [0.4, 1.3, 2.3]:
+			_deco(Vector3(len if along_x else 0.06, 0.06, 0.06 if along_x else len), c + Vector3.UP * y, fence)
+		_deco(Vector3(len if along_x else 0.03, 1.9, 0.03 if along_x else len), c + Vector3.UP * 1.35, Color(0.48, 0.5, 0.5, 1.0))
+		for k in int(len / 3.0) + 1:
+			_deco(Vector3(0.1, 2.6, 0.1), a.lerp(b, k * 3.0 / len) + Vector3.UP * 1.3, fence.darkened(0.3))
+	# Razor wire on top
+	_deco(Vector3(xb - xa, 0.25, 0.25), Vector3(mid, 2.75, za), Color(0.7, 0.7, 0.72))
+	# The shed at the back: open front, crates inside
+	var sh := Rect2(mid - 7.0, za + 2.0, 14.0, 10.0)
+	var h := 4.0
+	var wall := Color(0.4, 0.36, 0.32)
+	_solid(Vector3(sh.size.x, h, 0.4), Vector3(mid, h * 0.5, sh.position.y), wall)
+	_solid(Vector3(0.4, h, sh.size.y), Vector3(sh.position.x, h * 0.5, sh.get_center().y), wall)
+	_solid(Vector3(0.4, h, sh.size.y), Vector3(sh.end.x, h * 0.5, sh.get_center().y), wall)
+	_solid(Vector3(4.0, h, 0.4), Vector3(sh.position.x + 2.0, h * 0.5, sh.end.y), wall)
+	_solid(Vector3(4.0, h, 0.4), Vector3(sh.end.x - 2.0, h * 0.5, sh.end.y), wall)
+	_solid(Vector3(sh.size.x + 0.6, 0.3, sh.size.y + 0.6), Vector3(mid, h + 0.15, sh.get_center().y), Color(0.28, 0.27, 0.27))
+	_deco(Vector3(10.0, 1.2, 0.15), Vector3(mid, h + 0.9, sh.end.y + 0.1), Color(0.18, 0.17, 0.16))
+	var sg := _sign("B&A WAREHOUSING", Vector3(mid, h + 0.9, sh.end.y + 0.2), 0.0, 70, Color(0.85, 0.8, 0.7), 0.012)
+	sg.outline_size = 8
+	_lamp_inside(Vector3(mid, h - 0.6, sh.get_center().y), 1.4, Color(1.0, 0.85, 0.6), 12.0)
+	stash_spot = Vector3(mid, 0, sh.position.y + 2.2)
+	stash_crates = Node3D.new()
+	add_child(stash_crates)
+	for k in 9:
+		var cp := stash_spot + Vector3(-3.0 + (k % 5) * 1.5, 0.45 + floorf(k / 5.0) * 0.9, -0.6 + floorf(k / 5.0) * 0.2)
+		Game.box(Vector3(1.2, 0.85, 1.0), cp, Color(0.55, 0.42, 0.25), stash_crates)
+		Game.box(Vector3(0.9, 0.1, 0.7), cp + Vector3(0, 0.45, 0), Color(0.92, 0.92, 0.88), stash_crates)
+	_solid(Vector3(3.0, 0.9, 1.2), stash_spot + Vector3(3.6, 0.45, 2.5), Color(0.3, 0.3, 0.32))   # a table
+	for k in 6:
+		_deco(Vector3(0.3, 0.12, 0.2), stash_spot + Vector3(2.6 + k * 0.35, 0.96, 2.5), Color(0.95, 0.95, 0.9))
+	# A container and the dealers' van in the yard, a floodlight on a pole
+	_solid(Vector3(2.5, 2.6, 6.0), Vector3(xa + 3.0, 1.3, za + 20.0), Color(0.6, 0.18, 0.12))
+	for k in 8:
+		_deco(Vector3(2.55, 2.3, 0.08), Vector3(xa + 3.0, 1.3, za + 17.3 + k * 0.75), Color(0.5, 0.14, 0.1))
+	_solid(Vector3(2.0, 2.2, 5.0), Vector3(xb - 4.0, 1.1, za + 22.0), Color(0.85, 0.85, 0.82))
+	_deco(Vector3(1.8, 0.9, 0.06), Vector3(xb - 4.0, 1.5, za + 19.48), Color(0.15, 0.18, 0.22))
+	_deco(Vector3(0.2, 6.0, 0.2), Vector3(xb - 1.5, 3.0, zb - 1.5), Color(0.3, 0.3, 0.3))
+	_deco(Vector3(0.8, 0.4, 0.5), Vector3(xb - 1.9, 6.0, zb - 1.9), Color(1.0, 0.95, 0.8), true)
+	stash_posts = [
+		[Vector3(mid - 5.0, 0, zb - 1.5), PI], [Vector3(mid + 5.0, 0, zb - 1.5), PI],
+		[Vector3(mid - 6.0, 0, sh.end.y + 3.0), PI * 0.85], [Vector3(mid + 4.5, 0, sh.end.y + 6.0), PI * 1.2],
+	]
+
+
 func _chop_shop() -> void:
 	var xa := CHOP.position.x
 	var xb := CHOP.end.x

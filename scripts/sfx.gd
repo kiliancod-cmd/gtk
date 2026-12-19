@@ -70,6 +70,10 @@ func _ready() -> void:
 	streams["tank_engine"] = _wav(_engine_fire(1000.0, 6, 8, [[52.0, 22.0, 1.0], [125.0, 45.0, 0.8], [430.0, 160.0, 0.35]], 0.55, 1900.0, 0.18, 2.2), true, 0.85)
 	streams["tracks"] = _wav(_tracks(), true, 0.6)
 	streams["tank_gun"] = _wav(_tank_gun(), false, 0.98)
+	# Helicopter rotor, rain on the city, the vault drill
+	streams["rotor"] = _wav(_rotor(), true, 0.85)
+	streams["rain"] = _wav(_rain(), true, 0.5)
+	streams["drill"] = _wav(_drill(), true, 0.6)
 
 
 # ---------------------------------------------------------------- playback
@@ -579,6 +583,51 @@ func _prop() -> PackedFloat32Array:
 		lo += _a(400.0) * (nz - lo)
 		var chop := pow(absf(sin(PI * blade_f * t)), 6.0)
 		s[i] = s[i] * 0.75 + (hi - lo) * (0.3 + 1.6 * chop)
+	return s
+
+
+## A helicopter: the blades thump past ten times a second over a turbine whine.
+func _rotor() -> PackedFloat32Array:
+	var w := _noise(1.0)
+	var body := _loop_lp(w, 220.0)
+	var mid := _loop_lp(w, 900.0)
+	var s := _buf(1.0)
+	for i in s.size():
+		var t := float(i) / RATE
+		var thump := pow(absf(sin(PI * 10.0 * t)), 10.0)
+		var slap := pow(absf(sin(PI * 10.0 * t + 0.25)), 30.0)
+		var whine := sin(TAU * 1450.0 * t) * 0.05 + sin(TAU * 2900.0 * t) * 0.025
+		s[i] = tanh(body[i] * (0.4 + 5.0 * thump) + (mid[i] - body[i]) * (0.15 + 2.2 * slap) + whine)
+	return s
+
+
+## Rain: a soft hiss with drops ticking in it.
+func _rain() -> PackedFloat32Array:
+	var w := _noise(2.0)
+	var lo := _loop_lp(w, 5500.0)
+	var lo2 := _loop_lp(w, 900.0)
+	var s := _buf(2.0)
+	for i in s.size():
+		s[i] = (lo[i] - lo2[i]) * 0.5
+	for d in 260:
+		var at := _rng.randi_range(0, s.size() - 400)
+		var amp := _rng.randf_range(0.2, 0.9)
+		var f := _rng.randf_range(1800.0, 5200.0)
+		for k in 300:
+			s[at + k] += sin(TAU * f * k / RATE) * amp * exp(-k / 40.0)
+	return s
+
+
+## A heavy drill grinding into steel.
+func _drill() -> PackedFloat32Array:
+	var w := _noise(1.0)
+	var hi := _loop_lp(w, 4000.0)
+	var s := _buf(1.0)
+	for i in s.size():
+		var t := float(i) / RATE
+		var motor := sin(TAU * 180.0 * t) * 0.5 + sin(TAU * 360.0 * t) * 0.3 + sin(TAU * 540.0 * t) * 0.15
+		var grind := hi[i] * (0.6 + 0.4 * sin(TAU * 23.0 * t))
+		s[i] = tanh(motor * 0.9 + grind * 1.4)
 	return s
 
 

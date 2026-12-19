@@ -2,7 +2,13 @@ extends RefCounted
 ## Builds the look of a car out of boxes and cylinders: body, glass, lights,
 ## and wheels that spin and steer. Faces -Z, wheels on the ground at y = 0.
 ## Body styles: 0 sedan, 1 hatchback, 2 SUV, 3 pickup (regular cars and police),
-## 0 wedge supercar, 1 muscle GT (sports cars).
+## 0 wedge supercar, 1 muscle GT (sports cars). Special ones: police 10 SWAT
+## van, police 12 unmarked muscle car (lights hidden in the grille), 11 armoured
+## cash van.
+
+const SWAT := 10
+const CASH_VAN := 11
+const UNMARKED := 12
 
 const STYLES := 4
 const SPORTS_STYLES := 2
@@ -235,6 +241,13 @@ static func _build_new(car: Node3D, sports: bool, police: bool, style: int, pain
 			_muscle(car, body, out, paint)
 		else:
 			_wedge(car, body, out, paint)
+	elif style == SWAT or style == CASH_VAN:
+		_van(car, body, out, paint, style == SWAT)
+	elif police and style == UNMARKED:
+		_muscle(car, body, out, paint, false)
+		# Lights hidden behind the grille and the rear window: you only see them when they flash
+		out.beacons.append(box(body, Vector3(0.26, 0.07, 0.04), Vector3(-0.32, 0.62, -2.37), light_mat(Color(1.0, 0.08, 0.05), 4.0)))
+		out.beacons.append(box(body, Vector3(0.26, 0.07, 0.04), Vector3(0.32, 0.62, -2.37), light_mat(Color(0.1, 0.3, 1.0), 4.0)))
 	elif police:
 		_family(car, body, out, paint, 0, true)
 	else:
@@ -448,6 +461,103 @@ static func _family(car: Node3D, body: Node3D, out: Dictionary, paint: Color, st
 			wheel(car, out, s * (W * 0.5 - 0.1), z, wr, 0.24 if style < 2 else 0.3, z < 0.0, rim)
 
 
+## A tall box van with a short nose: the SWAT van (navy, light bar, push
+## bar) or the armoured cash van (grey-green, slit windows, heavy bumpers).
+static func _van(car: Node3D, body: Node3D, out: Dictionary, paint: Color, swat: bool) -> void:
+	var L := 5.6
+	var W := 2.1
+	var yb := 0.42
+	var top := 2.45
+	var wr := 0.42
+	var wb := 3.4
+	var pm := paint_mat(paint)
+	var g := glass_mat()
+	var fz := -L * 0.5
+	var bz := L * 0.5
+	var cab_z := fz + 1.9        # where the box starts
+	var hood_y := 1.15
+	out.wheel_r = wr
+	out.wheelbase = wb
+	# The box, the cab under it and the short hood
+	out.painted.append(box(body, Vector3(W, top - yb, bz - cab_z), Vector3(0, (yb + top) * 0.5, (bz + cab_z) * 0.5), pm))
+	out.painted.append(box(body, Vector3(W, hood_y - yb, cab_z - fz), Vector3(0, (yb + hood_y) * 0.5, (fz + cab_z) * 0.5), pm))
+	out.painted.append(box(body, Vector3(W - 0.04, 0.08, cab_z - fz - 0.55), Vector3(0, top - 0.04, (fz + 0.55 + cab_z) * 0.5), pm))
+	slope(body, Vector2(fz + 0.15, hood_y), Vector2(fz + 0.6, top - 0.06), W - 0.12, 0.05, 0, g)
+	for s in [-1.0, 1.0]:
+		box(body, Vector3(0.04, top - hood_y - 0.12, cab_z - fz - 0.75), Vector3(s * (W * 0.5 - 0.01), (hood_y + top) * 0.5 - 0.02, (fz + 0.7 + cab_z) * 0.5), g)
+		out.painted.append(slope(body, Vector2(fz + 0.15, hood_y), Vector2(fz + 0.6, top - 0.04), 0.08, 0.08, s * (W * 0.5 - 0.04), pm))
+		out.painted.append(box(body, Vector3(0.07, top - hood_y, 0.1), Vector3(s * (W * 0.5 - 0.02), (hood_y + top) * 0.5, cab_z - 0.03), pm))
+		box(body, Vector3(0.2, 0.14, 0.08), Vector3(s * (W * 0.5 + 0.08), hood_y + 0.15, fz + 0.75), black())
+		box(body, Vector3(0.012, hood_y - yb - 0.1, 0.02), Vector3(s * (W * 0.5 + 0.004), (yb + hood_y) * 0.5, cab_z - 0.06), black())
+		box(body, Vector3(0.03, 0.04, 0.16), Vector3(s * (W * 0.5 + 0.01), hood_y - 0.1, cab_z - 0.3), chrome())
+		# Running boards
+		box(body, Vector3(0.18, 0.05, 1.0), Vector3(s * (W * 0.5 + 0.06), yb + 0.05, fz + 1.35), trim())
+	# Seats and wheel seen through the windscreen
+	box(body, Vector3(W - 0.3, 0.12, 0.35), Vector3(0, hood_y + 0.02, fz + 0.55), black())
+	for s in [-0.45, 0.45]:
+		box(body, Vector3(0.55, 0.6, 0.14), Vector3(s, hood_y + 0.25, cab_z - 0.25), flat(Color(0.12, 0.12, 0.12)))
+	cyl(body, 0.19, 0.03, Vector3(-0.45, hood_y + 0.2, fz + 0.8), black(), Vector3(PI / 2 - 0.5, 0, 0))
+	# Bumpers, grille, back doors
+	var heavy := 0.3 if not swat else 0.24
+	box(body, Vector3(W + 0.08, heavy, 0.24), Vector3(0, yb + 0.14, fz - 0.02), trim())
+	box(body, Vector3(W + 0.08, heavy, 0.24), Vector3(0, yb + 0.14, bz + 0.02), trim())
+	box(body, Vector3(W * 0.55, 0.4, 0.04), Vector3(0, yb + 0.5, fz - 0.01), black())
+	for k in 4:
+		box(body, Vector3(W * 0.55, 0.025, 0.05), Vector3(0, yb + 0.35 + k * 0.1, fz - 0.015), chrome())
+	box(body, Vector3(0.02, top - yb - 0.25, 0.03), Vector3(0, (yb + top) * 0.5 + 0.05, bz + 0.005), black())
+	for s in [-1.0, 1.0]:
+		box(body, Vector3(0.04, 0.05, 0.2), Vector3(s * 0.15, yb + 1.0, bz + 0.03), chrome())
+		box(body, Vector3(0.06, 0.12, 0.05), Vector3(s * (W * 0.5 - 0.1), top - 0.5, bz + 0.02), trim())
+		box(body, Vector3(0.06, 0.12, 0.05), Vector3(s * (W * 0.5 - 0.1), yb + 0.6, bz + 0.02), trim())
+	box(body, Vector3(W + 0.01, 0.12, L - 2.2 * wr - 0.4), Vector3(0, yb + 0.06, 0), black())
+	for z in [-wb * 0.5 + 0.35, wb * 0.5 + 0.35]:
+		for s in [-1.0, 1.0]:
+			box(body, Vector3(0.02, wr * 1.15, wr * 2.3), Vector3(s * (W * 0.5 + 0.002), yb + wr * 0.4, z), flat(Color(0.02, 0.02, 0.02)))
+	_lights(body, out, fz, bz, hood_y - 0.2, yb + 0.55, W * 0.5 - 0.3, W * 0.5 - 0.18)
+	_plates(body, fz - 0.15, bz + 0.15, yb + 0.14, yb + 0.14)
+	out.exhaust.append(Vector3(W * 0.35, yb, bz + 0.1))
+	cyl(body, 0.05, 0.2, Vector3(W * 0.35, yb, bz + 0.05), chrome(), Vector3(PI / 2, 0, 0))
+	if swat:
+		# Push bar, light bar, SWAT / POLICE on the sides and the back
+		for s in [-1.0, 1.0]:
+			box(body, Vector3(0.08, 0.75, 0.08), Vector3(s * 0.55, yb + 0.5, fz - 0.28), black())
+		box(body, Vector3(1.3, 0.08, 0.08), Vector3(0, yb + 0.85, fz - 0.28), black())
+		box(body, Vector3(1.3, 0.08, 0.08), Vector3(0, yb + 0.25, fz - 0.28), black())
+		box(body, Vector3(1.5, 0.08, 0.32), Vector3(0, top + 0.04, fz + 0.9), trim())
+		out.beacons.append(box(body, Vector3(0.68, 0.14, 0.28), Vector3(-0.37, top + 0.14, fz + 0.9), light_mat(Color(1.0, 0.08, 0.05), 3.0)))
+		out.beacons.append(box(body, Vector3(0.68, 0.14, 0.28), Vector3(0.37, top + 0.14, fz + 0.9), light_mat(Color(0.1, 0.3, 1.0), 3.0)))
+		for s in [-1.0, 1.0]:
+			_letters(body, "SWAT", 120, Vector3(s * (W * 0.5 + 0.02), yb + 1.25, 0.9), s * PI / 2, Color(0.95, 0.95, 0.95))
+			_letters(body, "POLICE", 48, Vector3(s * (W * 0.5 + 0.02), yb + 0.6, 0.9), s * PI / 2, Color(0.95, 0.85, 0.3))
+		_letters(body, "SWAT", 90, Vector3(0, top - 0.55, bz + 0.03), 0.0, Color(0.95, 0.95, 0.95))
+	else:
+		# Slit windows, an amber light, the company name
+		for s in [-1.0, 1.0]:
+			for z in [cab_z + 0.8, cab_z + 2.0]:
+				box(body, Vector3(0.03, 0.12, 0.5), Vector3(s * (W * 0.5 + 0.005), top - 0.55, z), g)
+			_letters(body, "CUBEBURG CASH", 56, Vector3(s * (W * 0.5 + 0.02), yb + 1.05, 0.9), s * PI / 2, Color(0.95, 0.78, 0.25))
+			box(body, Vector3(0.04, 0.5, 2.6), Vector3(s * (W * 0.5 + 0.01), yb + 1.05, 0.9), flat(Color(0.12, 0.14, 0.13)))
+		out.beacons.append(box(body, Vector3(0.3, 0.14, 0.3), Vector3(0, top + 0.1, fz + 0.9), light_mat(Color(1.0, 0.6, 0.05), 3.0)))
+		_letters(body, "$", 140, Vector3(0, top - 0.75, bz + 0.03), 0.0, Color(0.95, 0.78, 0.25))
+	var rim := Color(0.3, 0.3, 0.32)
+	for z in [-wb * 0.5 + 0.35, wb * 0.5 + 0.35]:
+		for s in [-1.0, 1.0]:
+			wheel(car, out, s * (W * 0.5 - 0.12), z, wr, 0.32, z < 0.0, rim)
+
+
+static func _letters(body: Node3D, text: String, size: int, pos: Vector3, yaw: float, c: Color) -> void:
+	var lbl := Label3D.new()
+	lbl.text = text
+	lbl.font_size = size
+	lbl.pixel_size = 0.006
+	lbl.outline_size = 0
+	lbl.modulate = c
+	lbl.position = pos
+	lbl.rotation.y = yaw
+	lbl.visibility_range_end = 120.0
+	body.add_child(lbl)
+
+
 static func bp_of(zrf: float, zrb: float, style: int) -> float:
 	return lerpf(zrf, zrb, 0.42 if style != 2 else 0.33)
 
@@ -509,7 +619,7 @@ static func _wedge(car: Node3D, body: Node3D, out: Dictionary, paint: Color) -> 
 
 
 ## Long-hood GT with racing stripes and a hood scoop.
-static func _muscle(car: Node3D, body: Node3D, out: Dictionary, paint: Color) -> void:
+static func _muscle(car: Node3D, body: Node3D, out: Dictionary, paint: Color, stripes := true) -> void:
 	var L := 4.7
 	var W := 1.95
 	var pm := paint_mat(paint)
@@ -526,7 +636,7 @@ static func _muscle(car: Node3D, body: Node3D, out: Dictionary, paint: Color) ->
 	box(body, Vector3(0.4, 0.07, 0.03), Vector3(0, 0.92, -1.56), black())
 	out.painted.append(box(body, Vector3(W - 0.06, 0.06, 0.95), Vector3(0, 0.86, 1.85), pm))
 	out.painted.append(box(body, Vector3(W - 0.04, 0.1, 0.12), Vector3(0, 0.93, 2.28), pm))
-	for s in [-1.0, 1.0]:
+	for s in ([-1.0, 1.0] if stripes else []):
 		out.painted.append(box(body, Vector3(0.2, 0.012, L - 0.1), Vector3(s * 0.16, 0.885, 0), st))
 	# Cabin set back behind the long hood
 	slope(body, Vector2(-0.24, 0.86), Vector2(0.2, 1.3), 1.5, 0.05, 0, g)

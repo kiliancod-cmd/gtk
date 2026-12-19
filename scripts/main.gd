@@ -12,6 +12,9 @@ const Car = preload("res://scripts/car.gd")
 const Airplane = preload("res://scripts/plane.gd")
 const Jet = preload("res://scripts/jet.gd")
 const Tank = preload("res://scripts/tank.gd")
+const Heli = preload("res://scripts/heli.gd")
+const CarModel = preload("res://scripts/car_model.gd")
+const SkyCycle = preload("res://scripts/sky.gd")
 const Story = preload("res://scripts/story.gd")
 const PLANE_PRICE := 25000
 
@@ -150,6 +153,8 @@ func net_spawn_vehicle(kind: String, paint: Color, xf: Transform3D) -> Node3D:
 		v.paint = paint
 	elif parts[0] == "tank":
 		v = Tank.new()
+	elif parts[0] == "heli":
+		v = Heli.new()
 	else:
 		var c := Car.new()
 		c.police = parts[0] == "police"
@@ -201,6 +206,11 @@ func _environment() -> void:
 	sun.directional_shadow_max_distance = 130.0
 	sun.directional_shadow_blend_splits = true
 	add_child(sun)
+	# Day and night, rain (sky.gd)
+	var sc := SkyCycle.new()
+	add_child(sc)
+	sc.setup(env, sun)
+	Game.sky = sc
 
 
 func _unhandled_input(e: InputEvent) -> void:
@@ -252,6 +262,30 @@ func _spawn_car(pos: Vector3, drv: String, police: bool, sports := false, paint 
 	c.position = pos
 	add_child(c)
 	return c
+
+
+## The armoured cash van (heists.gd): out on its rounds, somewhere 120 to 260 m
+## from where the robbers are, so they have to go and find it.
+func spawn_cash_van(near: Vector3) -> Node3D:
+	for tries in 60:
+		var a := Vector2i(randi() % (city.lattice_n() / 2 + 1), randi() % (city.lattice_n() / 2 + 1))
+		var p: Vector3 = city.intersection(a)
+		var d := p.distance_to(Vector3(near.x, 0, near.z))
+		if d < 120.0 or d > 260.0:
+			continue
+		var busy := false
+		for v in get_tree().get_nodes_in_group("vehicle"):
+			if v.global_position.distance_to(p) < 12.0:
+				busy = true
+				break
+		if busy:
+			continue
+		var c := _spawn_car(p + Vector3.UP * 0.3, "ai", false, false, Color(0.33, 0.38, 0.34), CarModel.CASH_VAN)
+		var to: Vector3 = c.target - c.global_position
+		c.rotation.y = atan2(-to.x, -to.z)
+		c.set_meta("keep", true)
+		return c
+	return null
 
 
 func _spawn_traffic(min_d: float, max_d: float, police := false) -> void:

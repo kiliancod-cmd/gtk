@@ -42,12 +42,18 @@ A voxel open-world game made with [Godot 4.8](https://godotengine.org). You walk
 | Sit or lie down | E next to a bench, chair, stool, sofa or bed (E, Space or a step gets you up) |
 | Show / hide controls | H |
 | Sell a stolen car (convicts) | Drive it into Rusty's Auto, stop, press E |
+| Your hideout's garage (convicts) | Drive up to the painted bay outside your own place, then 1 to 5 |
+| Rob the bank | Aim at the teller, then hold E inside the open vault |
+| Rob (or, as a cop, seize) the dealers' stash | Hold E at the crates |
+| Police quartermaster (cops) | 1 to 5 at the counter on the front of the station |
 | Siren and lights (cops, in a police car) | Q |
 | Game menu: settings, back to the main menu, quit | Esc |
 
 **Flying:** Shift gives more power, Ctrl less. Like a real control stick, S pulls the nose up and W pushes it down; A/D bank left and right (let go and the wings level out), Q/E rudder. The mouse only moves the camera, so you can look around while you fly; it swings back behind the plane after a couple of seconds. Left click fires rockets. Give it full power on the runway, then hold S to take off. Press F in the air to bail out with a parachute.
 
 **Fighter jet:** same controls as the plane. Throttle all the way up lights the afterburner. Left click fires the cannon (it takes chunks out of walls), right click fires missiles. Getting out in the air fires the ejection seat.
+
+**Police helicopter:** Shift climbs, Ctrl sinks, W/S fly forwards and backwards, A/D turn, Q/E slide sideways. The rotor has to spin up for a few seconds before it lifts off. Hitting a wall at speed or dropping onto the ground too fast brings it down. Press F to get out (with a parachute in the air).
 
 **Tank:** W/S drive, A/D turn (on the spot when standing still). The turret and gun turn towards wherever you look, at their own pace. Left click fires a shell; reloading takes 2.5 seconds.
 
@@ -84,6 +90,13 @@ In the start menu you pick a side. It counts online (up to 3 convicts against up
 - **Air base:** soldiers guard the gate. Walk in and they tell you to turn around; stay more than a few seconds, or come back in a stolen jet or tank, and they open fire. Put your hands up and they hold their fire. Cops are let through.
 - **Cubeburg Arms** (two shops in town): Glock $250, sawed-off $900, rocket launcher $5,000, ammo boxes, body armour $350 (soaks up most of the damage until it is used up) and a lock pick $200. Stand inside and press 1 to 5.
 - **Cubeburg Motors** (car dealer): five cars from $1,600 to $14,000. E buys one, F steals it. A car you bought is yours: nobody calls the police when you get in. Planes are sold at Cubeburg Aviation (see below).
+- **Heists:** big money, and the police hear about all of them.
+  - **The bank vault:** Cubeburg Savings Bank (B on the map) is downtown. Point your gun at the teller: they open the vault, and the alarm always goes off (3 stars, and every cop gets the call). Get behind the counter, into the vault, and hold E to fill a bag at a time: five bags of $1,600, $8,000 in all. Leave and it's over; the vault is refilled ten minutes later.
+  - **The armoured cash van:** every few minutes a grey-green cash van leaves on its rounds somewhere across town ($ on the map, wherever it is). It's armoured and locked: shoot it up, ram it or blow it up until the back doors give. The crew slams on the brakes, and six bags of $800 spill onto the road. Online, everybody sees the same van and the same bags: whoever grabs a bag first gets it.
+  - **The dealers' stash:** B&A Warehousing (X on the map), a fenced yard north of the city with four armed guards. They leave you alone outside the fence but shoot once you're in the yard, start on the crates, or hurt one of them. Hold E for six seconds at the crates in the shed: the product is worth $5,000. A cop can raid it instead and seize it ($1,500 and merit). Either way the dealers need eight minutes to restock.
+- **Harder police at 4 and 5 stars:** a police **helicopter** circles over you, high above the rooftops, with a marksman shooting from the door (shoot it down and the next one takes a while). **Roadblocks** go up on the road ahead of you: two patrol cars parked across the street with officers behind them, and at 5 stars a **spike strip** in front. Drive over the spikes and your tyres are shredded: the car is slow and wanders. Get another one.
+- **Night and the police:** in the dark, officers have to be much closer to spot you and lose you sooner, so the heat dies down faster. Street lamps light the pavements; the police helicopter has a searchlight.
+- **Your hideout's garage:** every hideout has a painted bay at the kerb out front with a GARAGE sign. Drive one of your cars there and press 1 to put it away (three fit), 2 to have it **resprayed and fixed up** for $200 (a new colour each time: it's no longer a stolen car, and if the police are after you but can't see you, they lose some interest), or 3 to 5 on foot to take a car out again. Cars in your garage are safe when you're busted.
 - **Busted:** if the police arrest you, or kill you while chasing you, you lose your cash, guns, armour, lock pick and the cars you bought, and walk out of the prison gate again with nothing. Any other death sends you to the clinic, as before, with a 10% bill.
 - **Giving up:** X puts your hands up. A cop can then cuff you; an AI police officer walks over and arrests you.
 
@@ -91,7 +104,12 @@ In the start menu you pick a side. It counts online (up to 3 convicts against up
 
 - **Calls:** every gunshot, robbery, burglary or theft by a convict comes over the radio with its street corner ("Armed robbery, Oak Ave & 5th St"). A red beam of light marks the spot in the city and on the minimap, with the distance shown. Calls fade after a while or once you get there. When the crime was committed by a **real player** (not one of the city's AI crooks), the call says so loud and clear: a purple banner "REAL PLAYER: name", a purple beam, and "PLAYER name" over the spot.
 - **Siren:** in a police car, Q switches the siren and the flashing lights on and off. Everyone online hears and sees it.
-- **Arrests:** a convict who has put their hands up, or who is badly hurt, can be handcuffed: hold E next to them. They walk behind you. Next to a car, F puts them in the back seat. Drive them to the yellow **booking bay** behind the police station (a blue beam shows the way). Booking pays half their cash plus $400 and $200 per wanted star. You can also shoot convicts if you have to: that pays half their cash plus $150 and $100 per star.
+- **Arrests:** a convict who has put their hands up, or who is badly hurt, can be handcuffed: hold E next to them. They walk behind you. Next to a car, F puts them in the back seat. Drive them to the yellow **booking bay** behind the police station (a blue beam shows the way).
+- **Real convicts are worth far more than AI crooks.** Every wanted convict has a bounty on their head that grows with their stars: $300 at one star, then $700, $1,200, $2,000 and $3,000 at five (cops see it on the convict's name tag; the convict sees it under their health). Booking one pays half their cash plus $1,000 plus the bounty, so a 3-star convict carrying $1,000 brings in $3,200. Shooting one pays half their cash, half the bounty and $100 ($1,700 for the same convict). An AI suspect pays $350.
+- **Ranks:** every arrest earns merit: 3 for booking a real convict, 1 for one shot down, 1 for an AI suspect, a confession or a busted dealer, 2 for seizing the dealers' stash. Merit earns promotions: Officer, **Sergeant** (4), **Lieutenant** (10), **Captain** (20) and **Chief** (35). Your rank shows on the HUD and is kept on your computer between games.
+- **The quartermaster:** a window on the front of the police station. Stand at the counter and press 1 to 5: **ammo** for your police guns ($80), **body armour** ($250, Sergeant), an **unmarked car** (black, no light bar, hidden lights in the grille, as fast as a sports car: $2,500, Lieutenant), a **SWAT van** (three times as tough as a cruiser: $4,000, Captain) and a **police helicopter** ($7,500, Chief; it waits on the helipad on the station roof). Cars wait in the lot.
+- **City safety:** the meter at the bottom left. Crimes push it down (a bank job a lot), arrests and seizures push it up, and it creeps back up while things are quiet. Every minute the cops on duty share a bonus that grows with it: $800 at 90%, nothing below 50%. Online, the host keeps the one true number.
+- **Short-handed:** joining the police online while convicts outnumber the cops pays a $1,000 signing bonus (the waiting room board says when it's on offer).
 - **Interrogation:** a convict you book doesn't go straight back to the prison gate. They sit in the interrogation room at the jail for 40 seconds first. Press E at the booking bay to go in after them, then 1 to 4: **slap** them, shine the **desk lamp** in their face, play **loud music**, or **offer a deal** (only works once they're cracking). Each one wears down how long they hold out; the convict taps Space to hold out longer. If they talk before the time runs out, you get a bonus of $300 plus $150 per star they had. It's all slapstick, nobody gets hurt. This is why an arrest pays better than a kill. The exit sign takes you back to the station.
 - **No convicts online?** The radio still sends you after AI suspects (muggings, shots fired, armed robberies). Point your gun at one and they usually give up. Cuff them and bring them in for $350, then question them for $150 more.
 
@@ -104,6 +122,8 @@ In the start menu you pick a side. It counts online (up to 3 convicts against up
 The game has a start menu: pick **Convicts** or **Cops**, then **Play solo**, **Host an online game**, or **Join** a friend. If your team already has 3 players, you join the other team.
 
 Online, everybody first lands in a **waiting room**. A board on the wall lists who is on which side. Walk onto the red floor to become a convict or the blue floor to become a cop (as long as there's room). When everyone is in, the host presses **Enter**: convicts appear at the prison gate, cops at the police station. Anyone who joins later goes straight to their starting point.
+
+**Sharing a car:** walk up to a car (or small plane) a teammate is driving and press **F** to ride along in the passenger seat. Your name tag sits above theirs, and they're told you got in. From the passenger seat you aim with the mouse and shoot out of the window with whatever gun you have out (1 to 5 to switch; no punching from in there); your own car doesn't stop your bullets or rockets. The car shields you, but some of what hits it reaches you, and if it's wrecked you go down with it. **F** gets you out on the passenger side (with a parachute, if you're in the air). If the driver gets out, **E** slides you over to take the wheel. The driver has to stop to let you in, and you can only ride with your own team.
 
 It is made for [Tailscale](https://tailscale.com), which puts your computers on one private network, so nobody has to open ports on their router:
 
@@ -118,6 +138,9 @@ What is shared: every player (dressed for their team, with a name tag and a mark
 
 ## What's in it
 
+- **Day and night:** a day lasts 24 minutes (an hour a minute; the clock is above the minimap). The sun crosses the sky, evenings turn orange, and nights are dark blue with moonlight. At night the street lamps come on around you and your car's headlights light the road ahead. Online, everybody has the host's time.
+- **Rain:** every few minutes it rains for a while: rain streaks around you (they stop at roofs and awnings), the sound of it, grey skies and haze. Wet roads hold the tyres less well: at the same speed a car turns about a third less before it slides. Online, everybody has the same weather.
+
 - **Item bar:** along the bottom of the screen, one slot per gun you carry (a picture of the gun, its number key and the rounds left; the one in your hands is lit up), then your gear: body armour (with how much is left), the lock pick, and a cop's handcuffs.
 - **Game menu (Esc):** resume, settings, the key list, back to the main menu (online, that leaves the game) or quit. Alone, the game pauses behind it. Settings: volume, mouse sensitivity, field of view, invert mouse up/down, full screen, shadows (turn them off for more speed) and a frames-per-second counter. They are remembered.
 - **Driving:** cars steer a little more sharply and answer the wheel a bit faster than the traffic does. Thirteen parked cars wait at the curbs around town (eight everyday cars, five sports cars), the same ones for every player online.
@@ -131,7 +154,7 @@ What is shared: every player (dressed for their team, with a name tag and a mark
 - **Lamp posts** are solid. A bump bends one over and dents the car a little; above about 40 km/h it is knocked flat and the car carries on, slower. Lamp posts never wreck a car. A tank flattens any lamp post it drives into, even at a crawl, and explosions (tank shells, rockets, missiles) knock over the posts next to them.
 - **Quick loading:** about 3 seconds from Play to the city on a mid-range laptop (it used to take 14). The start menu loads the game in the background while you pick a team; the buildings are meshed on all CPU cores at once; each kind of car is built once and copied after that; and shop interiors are written straight into one mesh each.
 - **Dismemberment:** a bullet can take off the head, arm or leg it hits; explosions and fast cars tear several parts off. Parts tumble away with a spray of blood, and bodies leave a spreading pool. Shooting a body keeps pulling it apart.
-- **Crime:** carjack drivers (F next to a car), mug people (E with a gun out), and hold up shops: walk inside, point your gun at the clerk behind the counter and keep it there. They put their hands up and throw bundles of cash at you. Look away for too long and they duck behind the counter. About half the time the clerk hits the alarm, which brings more heat. Shops pay more than people; the jewelry store and the bank pay the most.
+- **Crime:** carjack drivers (F next to a car), mug people (E with a gun out), and hold up shops: walk inside, point your gun at the clerk behind the counter and keep it there. They put their hands up and throw bundles of cash at you. Look away for too long and they duck behind the counter. About half the time the clerk hits the alarm, which brings more heat. Shops pay more than people; the jewelry store and the payday-loan shop pay the most. The real money is in the bank vault (see Heists).
 - **Cars:** sedans, hatchbacks, SUVs, pickups, police cars, and two kinds of sports car (a wedge-shaped supercar with a rear wing and a long-hood muscle car). One is parked next to you at the start, a few more around town, and some drive in traffic. Wheels spin and steer, bodies lean in corners and dip under braking, brake and reverse lights come on.
 - **Driving:** each car has an engine with a torque curve and an automatic gearbox that shifts up and down by itself (it holds gears longer when you floor it and kicks down when you need power). Press S to brake; once stopped, keep holding S to reverse. Space is the handbrake, for sliding round corners. Roughly: a family car does 0–80 km/h in 11 s and tops out near 95 km/h, the police manage 115 km/h, sports cars do 0–80 in 4 s and reach about 145 km/h. The dashboard shows speed, gear and rpm.
 - **Sound:** all sound effects are generated in code when the game starts (footsteps, gunshots, explosions, engines, tire screeches, crashes, police sirens, plane propellers, shop alarms, cash pickups). No audio files needed. Engines are built from individual cylinder firings (a four-cylinder for normal cars, a deep, burbly V8 for sports cars), recorded at a low and a high rpm and blended to follow the engine's rpm, so you hear every gear change. Engines start with a starter motor, sports cars pop and crackle when you shift or lift off.
@@ -150,7 +173,11 @@ scripts/game.gd       global state: money, wanted level, explosions, effects
 scripts/main.gd       world setup, spawning traffic/people/police
 scripts/city.gd       city generator (districts, buildings, shops, parks, street decor, prison, police station, car dealer, waiting room, airfield, air base)
 scripts/story.gd      the story rules: waiting room, release from prison, radio calls, arrests, booking, burglary, buying guns and cars, lock picking, the air base guards
-scripts/estate.gd     Cubeburg Realty, hideouts and their stash, street dealers, Cubeburg Aviation, the private hangar
+scripts/estate.gd     Cubeburg Realty, hideouts and their stash, the hideout garage, street dealers, Cubeburg Aviation, the private hangar
+scripts/police.gd     the police career: ranks, the quartermaster, real-player rewards, city safety, the short-handed bonus
+scripts/heists.gd     the armoured cash van and the dealers' stash (the bank vault is in store.gd)
+scripts/manhunt.gd    4 and 5 stars: the police helicopter, roadblocks and spike strips
+scripts/sky.gd        day and night, street lamps and headlights, rain
 scripts/jail.gd       the interrogation room
 scripts/humanoid.gd   blocky people, their walk cycle, and knocking off limbs
 scripts/voxel_building.gd  destructible voxel buildings, and when they lose their footing
@@ -163,6 +190,7 @@ scripts/car_model.gd  how each kind of car looks (also used for plane parts)
 scripts/plane.gd      airplanes
 scripts/jet.gd        fighter jet (built on plane.gd)
 scripts/tank.gd       tank
+scripts/heli.gd       the police helicopter (flown by a cop, or by the AI police)
 scripts/camera_rig.gd third-person / chase camera
 scripts/hud.gd        HUD, minimap, big map (M), every key (F1), messages
 scripts/map_icons.gd  landmark icons on the minimap and the big map
@@ -174,6 +202,7 @@ scripts/net.gd        online play: hosting, joining, keeping players in sync
 scripts/remote_player.gd  other players as seen on your screen
 scripts/menu.gd       start menu (menu.tscn is the first scene)
 tests/smoke.tscn      automated test that plays through the main features
+tests/round12.tscn    police ranks, the quartermaster and its vehicles, the helicopter, rewards, city safety, the bank vault, the cash van, the dealers' stash, roadblocks and spike strips, day and night, rain, the hideout garage (add  -- shots  for screenshots,  only=heists / manhunt / night / garage  for one part)
 tests/round11.tscn    tanks and blasts knocking lamp posts over, moving cars can't be hijacked, locked hideout doors, parked cars, Rusty's Auto, the siren, "real player" radio calls, the item bar, the Esc menu and its settings
 tests/story.tscn      a convict's career (add  -- cop  for a cop's shift: radio call, arrest, the drive to the station, booking, interrogation, busting a dealer, the AR-15)
 tests/life.tscn       lock picking, a cop who sees it, the soldiers, the airfield fence, the estate agent, a hideout and its stash, a street dealer, the plane shop, the hangar, plane controls, the big map and key list, sitting and lying down, police plate checks
@@ -184,6 +213,8 @@ tests/military.tscn   building toppling, fighter jet and tank check
 tests/teams.tscn      both teams' guns and rules, solo
 tests/traffic.tscn    traffic giving way at crosswalks, passing obstacles, lamp posts
 tests/drive.tscn      driving check: acceleration, gear changes, top speed, braking
+tests/heist_test.gd   online test: the host's cash van shot open by a guest, the bags and the dealers' stash for both players, the host's time and weather
+tests/ride_test.gd    online test: two convicts sharing a car (riding along, shooting out of the window, getting out and back in, sliding over to drive)
 tests/net_test.gd     online test: waiting room, start, a cop arresting and questioning a convict, lock picking, hideouts, host and up to 5 clients on one computer (commands at the top of the file)
 ```
 

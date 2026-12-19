@@ -34,6 +34,10 @@ const OPTIONS_FILE := "user://settings.cfg"
 const OPTION_DEFAULTS := {"volume": 0.8, "sens": 1.0, "invert_y": false, "fov": 70.0,
 	"fullscreen": false, "shadows": true, "show_fps": false}
 var options := {}
+var darkness := 0.0           # 0 by day, 1 in the middle of the night (see sky.gd)
+var wet := 0.0                # 0 dry, 1 pouring with rain: the roads get slippery
+var clock := 10.0             # time of day, hours (sky.gd moves it on)
+var sky: Node                 # sky.gd
 var sun: DirectionalLight3D   # main.gd sets it: the shadows option switches its shadows
 
 
@@ -141,6 +145,8 @@ func crime(amount: float, what := "", call := "", at = null) -> void:
 	var before := stars()
 	heat = minf(heat + amount, 5.5)
 	last_crime = now()
+	if story and story.started:
+		story.police.city_event(-amount * 3.0)
 	if what != "":
 		say(what)
 	if stars() > before:
@@ -166,11 +172,12 @@ func _process(delta: float) -> void:
 		return
 	# Police need to lose sight of you before the heat cools down.
 	var pp := player.global_position
+	# In the dark they have to be closer to keep track of you, and lose you sooner
 	if not hideout:
 		for c in get_tree().get_nodes_in_group("cop"):
-			if not c.dead and c.global_position.distance_to(pp) < 35.0:
+			if not c.dead and c.global_position.distance_to(pp) < 35.0 * (1.0 - 0.4 * darkness):
 				return
-	heat -= delta * (0.45 if hideout else 0.12)
+	heat -= delta * (0.45 if hideout else 0.12 * (1.0 + darkness))
 	if heat < 1.0:
 		heat = 0.0
 		say("You lost the police")
@@ -224,8 +231,8 @@ func ray(from: Vector3, to: Vector3, exclude: Array = [], mask := MASK_SHOT) -> 
 
 ## Where the police and NPCs should aim: the player, or whatever they are driving.
 func player_body() -> Node3D:
-	if player and player.vehicle:
-		return player.vehicle
+	if player and player.in_car():
+		return player.in_car()
 	return player
 
 

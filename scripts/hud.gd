@@ -32,6 +32,7 @@ Plane:  Shift more power, Ctrl less power
 Jet:  like the plane; full power = afterburner
         Left click cannon, right click missiles
 Tank:  WASD drive, mouse aims the gun, click fires
+Helicopter:  Shift / Ctrl up / down, WASD fly, Q/E slide
 Stolen car? Sell it at Rusty's Auto (S on the map): E
 Cops in a police car: Q  siren and lights
 Esc  game menu (settings, main menu)"""
@@ -43,22 +44,26 @@ const KEYS := [
 			["Left click", "shoot / punch (hold for the AR-15)"], ["Right click", "aim"], ["1 to 5, wheel", "switch weapons"],
 			["F", "get in / out of a car, plane, jet or tank"], ["E at a seat or bed", "sit or lie down (E or a step: get up)"]]],
 		["CARS", [["W / S", "gas / brake, hold S to reverse"], ["A / D", "steer"], ["Space", "handbrake"], ["F", "get out"],
-			["Q", "cops: siren and lights on / off"], ["E at Rusty's Auto", "convicts: sell a stolen car"]]],
+			["Q", "cops: siren and lights on / off"], ["E at Rusty's Auto", "convicts: sell a stolen car"],
+			["F by a teammate's car", "online: ride along (mouse shoots out of the window)"]]],
 		["PLANES AND JETS", [["Shift / Ctrl", "more / less power"], ["S / W", "nose up / nose down"], ["A / D", "bank left / right"],
 			["Q / E", "rudder"], ["Arrow up / down", "nose down / up too"], ["Mouse", "look around"],
 			["Left click", "rockets (jet: cannon)"], ["Right click", "jet: missiles"], ["F", "bail out (jet: eject)"]]],
 		["TANK", [["W A S D", "drive and turn"], ["Mouse", "aim the gun"], ["Left click", "fire"]]],
+		["HELICOPTER", [["Shift / Ctrl", "climb / sink"], ["W S / A D", "fly forward and back / turn"], ["Q / E", "slide sideways"]]],
 	],
 	[
 		["CONVICTS", [["E", "rob the person in front of you (gun out)"], ["Aim at a clerk", "hold up a shop"],
 			["Hold E at a door", "break into a house"], ["F at a parked car", "pick the lock (F in the green)"],
-			["X", "hands up, give yourself up"], ["Space", "hold out when questioned"]]],
+			["X", "hands up, give yourself up"], ["Space", "hold out when questioned"],
+			["Aim at the bank teller", "the vault opens: hold E inside"], ["Hold E at the crates", "the dealers' stash (cops: seize it)"]]],
 		["COPS", [["Hold E", "handcuff someone who gave up"], ["F by a car", "put them in the back"],
 			["E at the booking bay", "go and question them"], ["1 to 4", "in the interrogation room"],
-			["E at a dealer", "bust a drug dealer"]]],
+			["E at a dealer", "bust a drug dealer"], ["1 to 5 at the counter", "station quartermaster: gear by rank"]]],
 		["SHOPS AND PLACES", [["1 to 5", "Cubeburg Arms: guns, ammo, armour, lock pick"], ["E / F", "car dealer: buy / steal"],
 			["1 to 3", "Cubeburg Realty: buy a hideout"], ["1 to 3", "Cubeburg Aviation: buy a plane"],
-			["1 to 4", "your hideout or a street dealer: drugs"], ["1 to 5", "private hangar"]]],
+			["1 to 4", "your hideout or a street dealer: drugs"], ["1 to 5", "private hangar"],
+			["1 to 5 outside your place", "your garage: keep, respray, take out"]]],
 		["SCREEN", [["M", "big map"], ["F1", "this list"], ["H", "short controls card"], ["Esc", "game menu: settings, main menu"],
 			["Enter", "host: start the game (waiting room)"]]],
 	],
@@ -69,6 +74,8 @@ const MAP_SIZE := 890.0                     # ... and how many metres across
 var money_l: Label
 var stars_l: Label
 var team_l: Label
+var safety_l: Label           # city safety, and the bounty on a wanted convict
+var clock_l: Label            # time of day and the weather, over the minimap
 var health_bar: ProgressBar
 var weapon_l: Label
 var prompt_l: Label
@@ -131,6 +138,10 @@ func _ready() -> void:
 	team_l = _label(root, 22, Color.WHITE)
 	team_l.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	_place(team_l, Vector2(30, -150), Vector2(500, 32))
+
+	safety_l = _label(root, 18, Color(0.85, 0.88, 0.92))
+	safety_l.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_place(safety_l, Vector2(30, -182), Vector2(560, 28))
 
 	health_bar = ProgressBar.new()
 	health_bar.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
@@ -319,6 +330,10 @@ func _label(parent: Node, size: int, c: Color) -> Label:
 
 
 func _minimap(root: Control) -> void:
+	clock_l = _label(root, 18, Color(0.92, 0.92, 0.95))
+	clock_l.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	clock_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_place(clock_l, Vector2(-300, -302), Vector2(270, 28))
 	var frame := PanelContainer.new()
 	frame.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	_place(frame, Vector2(-270, -270), Vector2(240, 240))
@@ -515,7 +530,19 @@ func _process(delta: float) -> void:
 	var s := Game.stars()
 	var flash := Game.now() - Game.last_crime < 3.0 and int(Game.now() * 4.0) % 2 == 0
 	var lobby: bool = Net.active and Net.phase == "lobby"
-	team_l.text = "POLICE" if Net.my_team == "cop" else "CONVICT"
+	team_l.text = ("POLICE   " + Game.story.police.rank_name().to_upper()) if Net.my_team == "cop" and Game.story else ("POLICE" if Net.my_team == "cop" else "CONVICT")
+	safety_l.visible = Game.story != null and Game.story.started and not lobby
+	if safety_l.visible:
+		var sf: float = Game.story.police.safety
+		var line := "City safety %d%%" % int(sf)
+		if Net.my_team == "robber" and Net.active and s > 0:
+			line += "     Bounty on you: $%s" % _commas(Game.story.police.BOUNTY[s])
+		safety_l.text = line
+		safety_l.add_theme_color_override("font_color", Color(0.5, 0.9, 0.55) if sf >= 70.0 else (Color(0.95, 0.85, 0.4) if sf >= 45.0 else Color(1.0, 0.45, 0.35)))
+	clock_l.visible = not lobby
+	var hh := int(Game.clock)
+	var night := Game.darkness > 0.5
+	clock_l.text = "%s%02d:%02d  %s" % ["Raining   " if Game.wet > 0.3 else "", hh, int(fmod(Game.clock, 1.0) * 60.0), "night" if night else "day"]
 	team_l.add_theme_color_override("font_color", Color(0.45, 0.65, 1.0) if Net.my_team == "cop" else Color(1.0, 0.45, 0.35))
 	money_l.visible = not lobby
 	stars_l.visible = not lobby
@@ -542,8 +569,10 @@ func _process(delta: float) -> void:
 	if p.vehicle and p.vehicle.has_method("is_plane"):
 		var v: Node3D = p.vehicle
 		var stall := "   STALL" if not v.is_on_floor() and v.speed < v.stall_v + 3.0 else ""
+		if v.has_method("is_heli"):
+			stall = ""
 		var ab := "   AFTERBURNER" if v.get("afterburner") else ""
-		weapon_l.text = "%s   throttle %d%%   %d km/h   altitude %d m%s%s" % [v.kind_name(), int(v.throttle * 100.0), int(v.speed * 3.6), int(v.global_position.y), ab, stall]
+		weapon_l.text = "%s   %s %d%%   %d km/h   altitude %d m%s%s" % [v.kind_name(), "rotor" if v.has_method("is_heli") else "throttle", int(v.throttle * 100.0), int(v.speed * 3.6), int(v.global_position.y), ab, stall]
 	elif p.vehicle and p.vehicle.has_method("is_tank"):
 		var t: Node3D = p.vehicle
 		var gun := "gun ready" if t.reload <= 0.0 else "loading %.1f s" % t.reload

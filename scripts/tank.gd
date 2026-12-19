@@ -301,7 +301,7 @@ func _run_over(fwd: Vector3) -> void:
 		if not n.dead and n.global_position.distance_squared_to(front) < 6.8:
 			n.take_damage(300.0, src)
 	var p := Game.player
-	if driver != "player" and p and not p.dead and p.vehicle == null and p.global_position.distance_squared_to(front) < 6.8:
+	if driver != "player" and p and not p.dead and p.in_car() == null and p.global_position.distance_squared_to(front) < 6.8:
 		p.take_damage(300.0, self)
 	if driver == "player":
 		for rp in get_tree().get_nodes_in_group("remote_player"):

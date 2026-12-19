@@ -10,6 +10,9 @@ const KINDS := {   # kind: [colour, letter, name in the legend]
 	"planes": [Color(0.4, 0.75, 1.0), "A", "Cubeburg Aviation (planes)"],
 	"hangar": [Color(0.55, 0.62, 0.9), "H", "Private hangar"],
 	"chop": [Color(0.8, 0.5, 0.25), "S", "Rusty's Auto (sell stolen cars)"],
+	"bank": [Color(1.0, 0.85, 0.3), "B", "Cubeburg Savings Bank (vault heist)"],
+	"stash": [Color(0.75, 0.3, 0.9), "X", "Dealers' stash (heist, guarded)"],
+	"van": [Color(1.0, 0.85, 0.3), "$", "Armoured cash van (heist)"],
 	"property": [Color(0.7, 0.45, 0.95), "P", "Hideout (gold: yours)"],
 	"drugs": [Color(0.95, 0.3, 0.75), "D", "Drug dealer"],
 	"shop": [Color(0.35, 0.78, 0.35), "$", "Shop (hold-up)"],
@@ -19,7 +22,7 @@ const KINDS := {   # kind: [colour, letter, name in the legend]
 	"base": [Color(0.5, 0.6, 0.3), "M", "Air base (guarded)"],
 }
 const HOUSE := Color(0.85, 0.7, 0.5)
-const EDGE_KINDS := ["guns", "cars", "realty", "planes", "property", "drugs", "police", "clinic", "chop"]
+const EDGE_KINDS := ["guns", "cars", "realty", "planes", "property", "drugs", "police", "clinic", "chop", "bank", "stash", "van"]
 
 var full := false             # the big map: north up, fixed area
 var world_center := Vector2.ZERO
@@ -83,7 +86,13 @@ func _draw() -> void:
 		var c: Color = spec[0]
 		if kind == "property" and estate and estate.mine(lm.i):
 			c = Color(1.0, 0.82, 0.25)
-		var sp: Array = _to_screen(lm.pos)
+		var lpos: Vector3 = lm.pos
+		if lm.has("node"):
+			# Something that moves (the cash van)
+			if not is_instance_valid(lm.node):
+				continue
+			lpos = lm.node.global_position
+		var sp: Array = _to_screen(lpos)
 		var at: Vector2 = sp[0]
 		var a := 1.0
 		if not sp[1]:

@@ -26,6 +26,9 @@ const NPC = preload("res://scripts/npc.gd")
 const Weapons = preload("res://scripts/weapons.gd")
 const Estate = preload("res://scripts/estate.gd")
 const Jail = preload("res://scripts/jail.gd")
+const Police = preload("res://scripts/police.gd")
+const Heists = preload("res://scripts/heists.gd")
+const Manhunt = preload("res://scripts/manhunt.gd")
 const MAP_LAYER := 1 << 10
 const START_CASH := 60
 const CUFF_TIME := 1.0
@@ -53,6 +56,9 @@ var _book_beam: Node3D = null
 var dispatch_hook := Callable()   # tests count the radio calls
 var estate: Node               # properties, drugs, the private hangar
 var jail: Node                 # the interrogation rooms
+var police: Node               # ranks, the quartermaster, city safety (police.gd)
+var heists: Node               # the cash van and the dealers' stash (heists.gd)
+var manhunt: Node              # helicopter, roadblocks, spike strips at 4-5 stars (manhunt.gd)
 var pick := {}                 # picking a car's lock: {car, hits, need, pos, dir, speed, zone, width, look_t, spotted, alarm}
 var _base_t := 0.0             # how long a convict has been inside the air base
 var _base_warn_t := 0.0
@@ -69,6 +75,12 @@ func _ready() -> void:
 	add_child(estate)
 	jail = Jail.new()
 	add_child(jail)
+	police = Police.new()
+	add_child(police)
+	heists = Heists.new()
+	add_child(heists)
+	manhunt = Manhunt.new()
+	add_child(manhunt)
 	if Net.active and Net.phase == "lobby":
 		_build_board()
 
@@ -102,6 +114,9 @@ func _update_board() -> void:
 		lists[Net.team_of_slot(e.slot)].append(e.name + ("  (host)" if id == 1 else ""))
 	_board[1].text = "CONVICTS  %d/3\n\n%s" % [lists.robber.size(), "\n".join(lists.robber)]
 	_board[2].text = "POLICE  %d/3\n\n%s" % [lists.cop.size(), "\n".join(lists.cop)]
+	var short: String = police.lobby_line()
+	if short != "":
+		_board[2].text += "\n\n" + short
 
 
 func lobby_hint() -> String:
@@ -139,7 +154,7 @@ func begin() -> void:
 		l.queue_free()
 	_board.clear()
 	var p := Game.player
-	if p.vehicle:
+	if p.in_car():
 		p.exit_vehicle()
 	p.hands_up = false
 	p.global_position = p.spawn_point()
@@ -149,6 +164,7 @@ func begin() -> void:
 	Game.cam_rig.pitch = -0.1
 	if Net.my_team == "cop":
 		Game.hud.big_text("ON DUTY", 3.0)
+		police.short_handed_bonus()
 		Game.say("You're a Cubeburg police officer. Your cruiser is parked right here at the station.")
 		Game.say("Calls come in over the radio: follow the beam of light. Make them surrender, cuff them (E), put them in the back (F) and drive them to the booking bay.")
 	else:
@@ -189,7 +205,7 @@ func _holding(delta: float) -> void:
 	if _hold == "":
 		return
 	var p := Game.player
-	var ok: bool = Input.is_action_pressed("interact") and not p.dead and p.vehicle == null
+	var ok: bool = Input.is_action_pressed("interact") and not p.dead and p.in_car() == null
 	var total := CUFF_TIME
 	if _hold == "burgle":
 		total = PICK_TIME if Game.lockpick else BURGLE_TIME
@@ -217,8 +233,14 @@ func _holding(delta: float) -> void:
 ## The on-screen prompt for things only the story knows about.
 func hint() -> String:
 	var p := Game.player
-	if not started or p.vehicle:
+	if not started or p.in_car():
 		return ""
+	var q: String = police.hint()
+	if q != "":
+		return q
+	var hz: String = heists.hint()
+	if hz != "":
+		return hz
 	var j: String = jail.hint()
 	if j != "":
 		return j
@@ -323,6 +345,8 @@ func chop_price(v: Node3D) -> int:
 ## In a car at Rusty's: the hint line.
 func vehicle_hint() -> String:
 	var p := Game.player
+	if started and p != null and p.vehicle != null and estate.garage_at() >= 0:
+		return "Your garage: 1 to 5 (menu on the left)"
 	if not started or p == null or p.vehicle == null or not Game.city.in_chop(p.vehicle.global_position):
 		return ""
 	if Net.my_team == "cop":
@@ -443,7 +467,7 @@ func _picking(delta: float) -> void:
 		return
 	var v: Node3D = pick.car
 	var p := Game.player
-	if not is_instance_valid(v) or v.wrecked or v.driver != "none" or p.dead or p.vehicle or p.hands_up \
+	if not is_instance_valid(v) or v.wrecked or v.driver != "none" or p.dead or p.in_car() or p.hands_up \
 			or v.global_position.distance_to(p.global_position) > 4.5:
 		_pick_end()
 		return
@@ -499,13 +523,15 @@ func _pick_end() -> void:
 ## Can a police officer (on foot, in a patrol car, or a cop player) see pos?
 func police_see(pos: Vector3) -> bool:
 	var eye := pos + Vector3.UP * 1.2
+	# At night they see a lot less far (a street lamp right there helps them)
+	var k := 1.0 - 0.45 * Game.darkness
 	for c in get_tree().get_nodes_in_group("cop"):
-		if not c.dead and c.global_position.distance_to(pos) < 45.0 and _clear(c.global_position + Vector3.UP * 1.6, eye):
+		if not c.dead and c.global_position.distance_to(pos) < 45.0 * k and _clear(c.global_position + Vector3.UP * 1.6, eye):
 			return true
 	for v in get_tree().get_nodes_in_group("police_car"):
 		if v.wrecked or not (v.driver == "ai" or v.driver == "police"):
 			continue
-		if v.global_position.distance_to(pos) < 50.0 and _clear(v.global_position + Vector3.UP * 1.6, eye):
+		if v.global_position.distance_to(pos) < 50.0 * k and _clear(v.global_position + Vector3.UP * 1.6, eye):
 			return true
 	for id in Net.puppets:
 		var pup = Net.puppets[id]
@@ -593,7 +619,7 @@ func _base(delta: float) -> void:
 		_base_t = 0.0
 		_base_called = false
 		var gate := Vector3(Game.city.GATE_X, 0, Game.city.BASE_Z)
-		if pos.distance_to(gate) < 28.0 and _base_warn_t <= 0.0 and Game.player.vehicle == null:
+		if pos.distance_to(gate) < 28.0 and _base_warn_t <= 0.0 and Game.player.in_car() == null:
 			_base_warn_t = 30.0
 			Game.say("SOLDIER: Military base. Turn around, civilian.")
 
@@ -625,6 +651,9 @@ func panel() -> String:
 		return ""
 	if in_gun_shop():
 		return shop_menu()
+	var q: String = police.panel()
+	if q != "":
+		return q
 	var j: String = jail.panel()
 	if j != "":
 		return j
@@ -638,7 +667,7 @@ func menu_key(i: int) -> bool:
 	if in_gun_shop():
 		shop_key(i)
 		return true
-	return jail.key(i) or estate.key(i)
+	return police.key(i) or jail.key(i) or estate.key(i)
 
 
 # ---------------------------------------------------------------- the gun shop
@@ -968,6 +997,8 @@ func _check_booking() -> void:
 			if cop_in and city.in_booking(at):
 				custody.erase(e)
 				Game.add_money(350, "Booked the suspect")
+				police.earn(1, "booked a suspect")
+				police.city_event(6.0)
 				Game.hud.big_text("SUSPECT BOOKED", 2.5)
 				jail.booked_npc(n)
 				Game.say("The suspect is in the interrogation room. E here to go and make them talk.")
@@ -1015,5 +1046,6 @@ func _suspects(delta: float) -> void:
 	n.position = pos
 	Game.world.add_child(n)
 	suspect = n
+	police.city_event(-5.0)
 	var call: String = ["Mugging", "Shots fired", "Armed robbery", "Car break-in", "Assault"].pick_random()
 	dispatch(call, pos, "a masked man", 0, n)

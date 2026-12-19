@@ -14,9 +14,20 @@ extends Node
 ## go to your bay in the private hangar if you rent one ($20,000, room for
 ## four, safe even when you get busted), otherwise onto the apron outside.
 ##
+## The garage at your hideout: drive up to your own place's front door
+## (the kerb out front) to put the car away (three fit, and they're safe
+## when the police take everything else), take one out again, or have it
+## resprayed and fixed up ($200): new colour, no longer a stolen car, and the
+## police lose some interest if they're after it.
+##
 ## Keys 1 to 5 drive the menus (like the gun shop). Owned by story.gd.
 
 const Airplane = preload("res://scripts/plane.gd")
+const GARAGE_SIZE := 3
+const RESPRAY := 200
+const PAINTS := [["cherry red", Color(0.72, 0.08, 0.1)], ["midnight blue", Color(0.08, 0.12, 0.35)], ["jet black", Color(0.06, 0.06, 0.07)],
+	["pearl white", Color(0.92, 0.92, 0.9)], ["racing green", Color(0.08, 0.32, 0.15)], ["sunflower yellow", Color(0.92, 0.75, 0.1)],
+	["gunmetal grey", Color(0.32, 0.34, 0.37)], ["candy orange", Color(0.9, 0.38, 0.08)]]
 
 const HANGAR_PRICE := 20000
 const BAY_SIZE := 4
@@ -76,6 +87,8 @@ var owners := {}          # property index -> peer id that owns it
 var owner_names := {}
 var hangar := false       # we rent a bay
 var bay: Array = []       # plane types (index into PLANES) parked in our bay
+var garage: Array = []    # cars in our hideout's garage: {kind, paint, health, name}
+var _paint_i := 0
 var effects := {}         # drug id -> seconds left
 var doses: Array = []     # when we took each recent dose
 var _fx_layer: CanvasLayer
@@ -113,7 +126,7 @@ func mine(i: int) -> bool:
 ## The property we are standing in (-1: none).
 func here() -> int:
 	var p := Game.player
-	if p == null or p.vehicle:
+	if p == null or p.in_car():
 		return -1
 	return Game.city.property_at(p.global_position)
 
@@ -121,7 +134,7 @@ func here() -> int:
 ## Standing in front of a property's door (outside).
 func _at_door() -> int:
 	var p := Game.player
-	if p == null or p.vehicle:
+	if p == null or p.in_car():
 		return -1
 	var props: Array = Game.city.properties
 	for i in props.size():
@@ -167,12 +180,12 @@ func locked_here() -> bool:
 
 func in_hangar() -> bool:
 	var p := Game.player
-	return p != null and p.vehicle == null and Game.city.in_hangar(p.global_position)
+	return p != null and p.in_car() == null and Game.city.in_hangar(p.global_position)
 
 
 func in_plane_shop() -> bool:
 	var p := Game.player
-	return p != null and p.vehicle == null and Game.city.in_plane_shop(p.global_position)
+	return p != null and p.in_car() == null and Game.city.in_plane_shop(p.global_position)
 
 
 func in_realty() -> bool:
@@ -185,7 +198,7 @@ func in_realty() -> bool:
 ## A street dealer right next to us (still in business), if any.
 func dealer_near() -> Node3D:
 	var p := Game.player
-	if p == null or p.vehicle or p.dead:
+	if p == null or p.in_car() or p.dead:
 		return null
 	for n in get_tree().get_nodes_in_group("dealer"):
 		if not n.dead and n.state == "dealer" and n.global_position.distance_to(p.global_position) < 2.8:
@@ -206,6 +219,8 @@ func hint() -> String:
 		return "Cubeburg Realty: press 1 to 3 to buy (menu on the left)"
 	if in_plane_shop():
 		return "Cubeburg Aviation: press 1 to 3 to buy a plane (menu on the left)"
+	if garage_at() >= 0 and Game.player.vehicle == null:
+		return "Your garage: %s (menu on the left)" % ("3 to 5 takes a car out" if garage.size() > 0 else "drive a car up here to keep it")
 	var d := dealer_near()
 	if d:
 		if Net.my_team == "cop":
@@ -229,6 +244,8 @@ func interact() -> bool:
 	if d and Net.my_team == "cop":
 		d.busted()
 		Game.add_money(DEALER_BUST, "Busted a drug dealer")
+		Game.story.police.earn(1, "busted a dealer")
+		Game.story.police.city_event(3.0)
 		Game.say("The dealer's off the street. They'll be back somewhere else before long.")
 		return true
 	return false
@@ -264,6 +281,8 @@ func buy_property(i: int) -> bool:
 
 ## Menu text for the panel on the left (empty: no menu here).
 func panel() -> String:
+	if garage_at() >= 0:
+		return _garage_menu(garage_at())
 	if in_realty():
 		return _realty_menu()
 	if in_plane_shop():
@@ -280,6 +299,9 @@ func panel() -> String:
 
 ## Number key k (0-based) pressed. Returns true if a menu here used it.
 func key(k: int) -> bool:
+	if garage_at() >= 0:
+		_garage_key(k, garage_at())
+		return true
 	if in_realty():
 		if k < Game.city.properties.size():
 			buy_property(k)
@@ -601,6 +623,150 @@ func _hangar_key(k: int) -> void:
 		roll_out()
 	elif k == 4:
 		store()
+
+
+# ---------------------------------------------------------------- the hideout garage
+
+## Our own place whose garage we are at (in a car at the kerb out front, or
+## on foot outside the door), or -1.
+func garage_at() -> int:
+	var p := Game.player
+	if p == null or p.dead or p.ride or p.seat or Net.my_team == "cop":
+		return -1
+	if p.vehicle == null and here() >= 0:
+		return -1     # inside: that's the stash menu
+	if p.vehicle and not p.vehicle.has_method("is_car"):
+		return -1
+	var pos := Game.player_body().global_position
+	for i in owners:
+		if mine(i):
+			var g := garage_spot(i)
+			if Vector2(pos.x - g.x, pos.z - g.z).length() < 9.0:
+				return i
+	return -1
+
+
+## The kerb in front of property i, a few metres along from its door.
+func garage_spot(i: int) -> Vector3:
+	var door: Vector3 = Game.city.properties[i].door
+	var z0: float = floorf(door.z / Game.city.B) * Game.city.B + Game.city.ROAD_HALF
+	return Vector3(door.x + 6.0, 0.3, z0 - 1.1)
+
+
+func _garage_menu(i: int) -> String:
+	var lines: Array = ["GARAGE  (%s)" % Game.city.properties[i].name, ""]
+	var v = Game.player.vehicle
+	if v:
+		lines.append("1  Put this %s away" % v.kind_name())
+		lines.append("2  Respray and fix it up: %s   $%d" % [PAINTS[_paint_i][0], RESPRAY])
+		lines.append("     (new colour: not a stolen car any more)")
+	else:
+		lines.append("Drive one of your cars up here to put it away or respray it.")
+	lines.append("")
+	for k in GARAGE_SIZE:
+		if k < garage.size():
+			lines.append("%d  Take out the %s" % [k + 3, garage[k].name])
+		else:
+			lines.append("-   (empty space)")
+	lines.append("")
+	lines.append("Safe here, even if the police take everything else.")
+	return "
+".join(lines)
+
+
+func _garage_key(k: int, i: int) -> void:
+	var v = Game.player.vehicle
+	if k == 0 and v:
+		put_away(v)
+	elif k == 1 and v:
+		respray(v)
+	elif k >= 2 and k - 2 < garage.size():
+		take_out(k - 2, i)
+
+
+func _car_record(v: Node3D) -> Dictionary:
+	return {"kind": Net.kind_of(v), "paint": v.paint, "health": v.health, "name": v.kind_name()}
+
+
+func _gone(v: Node3D) -> void:
+	if Game.player.vehicle == v:
+		Game.player.exit_vehicle()
+	if Net.active and v.net_key != "":
+		Net.remove_vehicle(v)
+	v.queue_free()
+
+
+func put_away(v: Node3D) -> bool:
+	if absf(v.speed) > 1.0:
+		Game.say("Stop the car first")
+		return false
+	if v.get("police") and Net.my_team != "cop":
+		Game.say("A police car in your garage? Somebody will come looking for it. Dump it somewhere.")
+		return false
+	if garage.size() >= GARAGE_SIZE:
+		Game.say("The garage is full (%d cars). Take one out first." % GARAGE_SIZE)
+		return false
+	garage.append(_car_record(v))
+	Sfx.play("door", Game.player.global_position, -2.0, 0.7, 4.0)
+	Game.say("The %s is in your garage." % v.kind_name())
+	_gone(v)
+	return true
+
+
+func _spawn_car(rec: Dictionary, at: Vector3, yaw: float) -> Node3D:
+	var c: Node3D = Game.world.net_spawn_vehicle(rec.kind, rec.paint, Transform3D(Basis(Vector3.UP, yaw), at))
+	c.health = rec.health
+	c.set_meta("owner", me())
+	return c
+
+
+func take_out(k: int, i: int) -> Node3D:
+	var at := garage_spot(i)
+	for v in get_tree().get_nodes_in_group("vehicle"):
+		if v != Game.player.vehicle and not v.wrecked and v.global_position.distance_to(at) < 4.5:
+			Game.say("Something is parked in the way.")
+			return null
+	if Game.player.vehicle:
+		Game.say("Get out of this car first (or put it away).")
+		return null
+	var rec: Dictionary = garage.pop_at(k)
+	var c := _spawn_car(rec, at, -PI / 2)
+	Net.claim(c)     # (online: everybody sees it parked there, and it's ours)
+	Sfx.play("door", at, -2.0, 0.8, 4.0)
+	Game.say("Your %s is out front. F to get in." % rec.name)
+	return c
+
+
+## A new colour (and the dents knocked out, new tyres): a different car as far
+## as anyone can tell.
+func respray(v: Node3D) -> Node3D:
+	if absf(v.speed) > 1.0:
+		Game.say("Stop the car first")
+		return null
+	if v.get("police") or v.has_method("is_plane"):
+		Game.say("They won't touch that one.")
+		return null
+	if Game.money < RESPRAY:
+		Game.say("A respray costs $%d" % RESPRAY)
+		Sfx.play_ui("click")
+		return null
+	Game.money -= RESPRAY
+	var rec := _car_record(v)
+	rec.paint = PAINTS[_paint_i][1]
+	var name: String = PAINTS[_paint_i][0]
+	_paint_i = (_paint_i + 1) % PAINTS.size()
+	var xf: Transform3D = v.global_transform
+	_gone(v)
+	var c: Node3D = Game.world.net_spawn_vehicle(rec.kind, rec.paint, xf)
+	c.set_meta("owner", me())
+	Game.player.enter_vehicle(c)
+	Sfx.play_ui("cash")
+	Sfx.play("door", c.global_position, -2.0, 0.7, 4.0)
+	var hot: bool = Game.stars() > 0 and not (Game.story and Game.story.police_see(c.global_position))
+	if hot:
+		Game.heat = maxf(Game.heat - 1.5, 0.0)
+	Game.say("Resprayed %s and fixed up. Nobody's looking for this car any more%s" % [name, "; the police lose track of you a bit" if hot else "."])
+	return c
 
 
 ## Where a plane is parked inside the hangar, facing the door.

@@ -36,6 +36,8 @@ func _physics_process(delta: float) -> void:
 		exclude.append(shooter.get_rid())
 	if shooter and shooter.get("vehicle") and shooter.vehicle is CollisionObject3D:
 		exclude.append(shooter.vehicle.get_rid())
+	if shooter and shooter.get("ride") and shooter.ride is CollisionObject3D:
+		exclude.append(shooter.ride.get_rid())    # fired from the passenger seat
 	var hit := Game.ray(from, to, exclude)
 	if hit or life <= 0.0 or to.y < -2.0:
 		var at: Vector3 = hit.position if hit else to

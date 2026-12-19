@@ -4,6 +4,7 @@ extends AnimatableBody3D
 
 const Humanoid = preload("res://scripts/humanoid.gd")
 const Weapons = preload("res://scripts/weapons.gd")
+const BOUNTY = preload("res://scripts/police.gd").BOUNTY
 const MAP_LAYER := 1 << 10     # only the minimap camera renders this layer
 
 var peer := 0
@@ -18,6 +19,7 @@ var hands_up := false
 var cuffed := false
 var resting := false          # sitting or lying down somewhere
 var passenger := false        # riding in the back of a car (vkey "p:...")
+var rider := false            # riding along in the front passenger seat (vkey "r:...")
 var model: Node3D
 var shape: CollisionShape3D
 var tag: Label3D
@@ -88,6 +90,9 @@ func _update_tag() -> void:
 		tag.text = "POLICE  " + player_name
 	else:
 		tag.text = player_name + ("  " + "★".repeat(stars) if stars > 0 else "")
+		# Cops see what they're worth
+		if stars > 0 and Net.my_team == "cop":
+			tag.text += "\n$%s bounty" % Game.hud._commas(BOUNTY[clampi(stars, 0, 5)])
 
 
 func net_update(pos: Vector3, yaw: float, spd: float, flags: int, key: String, hp: float) -> void:
@@ -114,12 +119,30 @@ func net_update(pos: Vector3, yaw: float, spd: float, flags: int, key: String, h
 		resting = r
 		model.set_rest(Game.city.seat_at(pos) if r else {})
 	health = hp
+	if key != vkey:
+		_seat_news(vkey, key)
 	vkey = key
 	passenger = key.begins_with("p:")
+	rider = key.begins_with("r:")
 	var inside := vkey != ""
 	model.visible = not inside
 	shape.disabled = inside or dead
-	tag.position.y = 3.2 if inside else 2.35
+	# (a rider's name sits above the driver's)
+	tag.position.y = (3.65 if rider else 3.2) if inside else 2.35
+
+
+## Tell the driver when someone gets in beside them, or gets out.
+func _seat_news(old: String, now: String) -> void:
+	var p := Game.player
+	if p == null or p.vehicle == null or p.vehicle.net_key == "":
+		return
+	var mine: String = "r:" + p.vehicle.net_key
+	if now == mine:
+		Game.say("%s got in beside you" % player_name)
+		Sfx.play("door", p.vehicle.global_position, -2.0, 1.1, 4.0)
+	elif old == mine and not dead:
+		Game.say("%s got out" % player_name)
+		Sfx.play("door", p.vehicle.global_position, -2.0, 0.95, 4.0)
 
 
 func _physics_process(delta: float) -> void:
