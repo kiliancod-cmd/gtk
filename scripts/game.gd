@@ -18,6 +18,7 @@ var armour := 0.0             # body armour soaks up damage before health
 var lockpick := false         # quicker, quieter burglaries
 var heat := 0.0
 var last_crime := -100.0
+var resist_t := -100.0        # when the player last fought the police (they stop trying to arrest and shoot)
 var player: Node3D
 var cam_rig: Node3D
 var city: Node3D
@@ -88,20 +89,24 @@ func crime(amount: float, what := "", call := "", at = null) -> void:
 
 func clear_heat() -> void:
 	heat = 0.0
+	resist_t = -100.0
 
 
 func _process(delta: float) -> void:
 	if heat <= 0.0 or player == null:
 		return
-	var calm_after := 10.0 + stars() * 4.0
+	# Lying low in your own place: the heat dies down fast
+	var hideout: bool = story != null and story.estate.hideout()
+	var calm_after := 4.0 if hideout else 10.0 + stars() * 4.0
 	if now() - last_crime < calm_after:
 		return
 	# Police need to lose sight of you before the heat cools down.
 	var pp := player.global_position
-	for c in get_tree().get_nodes_in_group("cop"):
-		if not c.dead and c.global_position.distance_to(pp) < 35.0:
-			return
-	heat -= delta * 0.12
+	if not hideout:
+		for c in get_tree().get_nodes_in_group("cop"):
+			if not c.dead and c.global_position.distance_to(pp) < 35.0:
+				return
+	heat -= delta * (0.45 if hideout else 0.12)
 	if heat < 1.0:
 		heat = 0.0
 		say("You lost the police")

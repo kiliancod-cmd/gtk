@@ -1,0 +1,298 @@
+extends Node
+## Convict life, solo: locked cars, a cop who sees you picking one, the
+## soldiers at the air base, the airfield fence, buying a property and its
+## stash, the private hangar, and the plane's controls.
+##   godot --path . res://tests/life.tscn        (add  -- shots  for screenshots 40_ ...)
+
+var main: Node
+var shots := false
+
+
+func _ready() -> void:
+	shots = "shots" in OS.get_cmdline_user_args()
+	Net.my_team = "robber"
+	main = load("res://main.tscn").instantiate()
+	add_child(main)
+	await _wait(1.5)
+	Game.hud.help_l.visible = false
+	var p = Game.player
+	p.health = 100.0
+	await _locks(p)
+	await _arrest(p)
+	await _soldiers(p)
+	await _fence()
+	await _property(p)
+	await _hangar(p)
+	print("[life] DONE")
+	get_tree().quit()
+
+
+## A parked car away from everyone, with no police around.
+func _parked_car() -> Node3D:
+	for c in get_tree().get_nodes_in_group("cop"):
+		c.queue_free()
+	for v in get_tree().get_nodes_in_group("police_car"):
+		v.queue_free()
+	await _wait(0.1)
+	var v = Net.vehicles.get("park2")
+	if v == null:
+		for c in get_tree().get_nodes_in_group("vehicle"):
+			if c.has_method("is_car") and c.driver == "none" and not c.police and not c.has_meta("price"):
+				v = c
+				break
+	return v
+
+
+func _locks(p) -> void:
+	var st = Game.story
+	var car = await _parked_car()
+	if car.has_meta("unlocked"):
+		car.remove_meta("unlocked")
+	p.global_position = car.global_position + car.global_transform.basis.x * 2.4 + Vector3.UP * 0.2
+	Game.cam_rig.yaw = car.rotation.y + PI / 2
+	await _wait(0.3)
+	print("[life] next to a parked car: '%s'" % p.hint())
+	p._try_enter()
+	print("[life] F: in the car=%s picking=%s need=%d" % [p.vehicle != null, not st.pick.is_empty(), st.pick.get("need", 0)])
+	await _wait(0.4)
+	await _shot("40_lockpick")
+	# Miss on purpose a few times: sooner or later the alarm goes off
+	var misses := 0
+	while not st.pick.is_empty() and not st.pick.alarm and misses < 12:
+		st.pick.pos = fmod(st.pick.zone + 0.5, 1.0)
+		p._try_enter()
+		misses += 1
+	print("[life] %d misses: alarm=%s stars=%d hits=%d" % [misses, st.pick.get("alarm", false), Game.stars(), st.pick.get("hits", -1)])
+	# Then do it properly
+	var n := 0
+	while not st.pick.is_empty() and n < 6:
+		st.pick.pos = st.pick.zone
+		p._try_enter()
+		n += 1
+	print("[life] picked it after %d good presses: in the car=%s" % [n, p.vehicle == car])
+	p.exit_vehicle()
+	await _wait(0.2)
+	p._try_enter()
+	print("[life] getting back in my stolen car: no lock=%s" % (p.vehicle == car))
+	p.exit_vehicle()
+	Game.clear_heat()
+	for c in get_tree().get_nodes_in_group("cop"):
+		c.calm_down()
+
+
+func _arrest(p) -> void:
+	var st = Game.story
+	var car = await _parked_car()
+	# A second car, still locked
+	for v in get_tree().get_nodes_in_group("vehicle"):
+		if v != car and v.has_method("is_car") and v.driver == "none" and not v.police and not v.has_meta("price") and not v.has_meta("unlocked") and not v.has_meta("taken"):
+			car = v
+			break
+	p.global_position = car.global_position + car.global_transform.basis.x * 2.4 + Vector3.UP * 0.2
+	Game.money = 700
+	await _wait(0.2)
+	# A cop on the corner, in plain sight
+	var cop = load("res://scripts/npc.gd").new()
+	cop.is_cop = true
+	cop.position = p.global_position + Vector3(9, 0, 0)
+	main.add_child(cop)
+	await _wait(0.3)
+	var sees: bool = st.police_see(car.global_position)
+	p._try_enter()
+	await _wait(0.8)
+	print("[life] picking with a cop 9 m away: he sees=%s stars=%d cop state=%s" % [sees, Game.stars(), cop.state])
+	var t := 0.0
+	var fired := false
+	var h0: float = p.health
+	while p.global_position.distance_to(Game.city.PRISON_GATE) > 10.0 and t < 12.0:
+		await _wait(0.25)
+		t += 0.25
+		if t == 1.0:
+			await _shot("41_arrest")
+	print("[life] stood still: arrested=%s after %.1fs, money=%d, shot at=%s" % [p.global_position.distance_to(Game.city.PRISON_GATE) < 10.0, t, Game.money, p.health < h0])
+	cop.queue_free()
+	# Running away works: a cop on foot is slower than a sprinting convict
+	Game.heat = 1.5
+	Game.last_crime = Game.now()
+	var at: Vector3 = Game.city.corner_pos(Vector2i(8, 8)) + Vector3.UP * 0.2
+	p.global_position = at
+	cop = load("res://scripts/npc.gd").new()
+	cop.is_cop = true
+	cop.position = at + Vector3(4, 0, 0)
+	main.add_child(cop)
+	Game.cam_rig.yaw = PI / 2     # facing away from the cop (-x)
+	Input.action_press("forward")
+	Input.action_press("sprint")
+	await _wait(3.0)
+	Input.action_release("forward")
+	Input.action_release("sprint")
+	print("[life] ran for it: free=%s, cop %.1f m behind" % [p.global_position.distance_to(Game.city.PRISON_GATE) > 20.0, cop.global_position.distance_to(p.global_position)])
+	cop.queue_free()
+	Game.clear_heat()
+
+
+func _soldiers(p) -> void:
+	var st = Game.story
+	var n := get_tree().get_nodes_in_group("soldier").size()
+	var gate := Vector3(Game.city.GATE_X, 0, Game.city.BASE_Z)
+	p.global_position = gate + Vector3(0, 0.2, -18.0)
+	Game.cam_rig.yaw = PI
+	Game.cam_rig.pitch = -0.08
+	await _wait(0.6)
+	await _shot("42_base_gate")
+	p.health = 100.0
+	p.global_position = gate + Vector3(0, 0.2, 12.0)
+	await _wait(2.0)
+	var early: float = p.health
+	await _wait(4.5)
+	print("[life] %d soldiers. In the base: health after 2 s %.0f (warned), after 6.5 s %.0f, hostile=%s stars=%d" % [n, early, p.health, st.base_hostile(), Game.stars()])
+	await _shot("43_soldiers_firing")
+	p.global_position = gate + Vector3(0, 0.2, -30.0)
+	await _wait(1.0)
+	print("[life] back out: hostile=%s" % st.base_hostile())
+	p.health = 100.0
+	Game.clear_heat()
+
+
+func _fence() -> void:
+	var fx: float = Game.city.AIR_FENCE_X
+	var blocked := not Game.ray(Vector3(fx - 3, 1, 100), Vector3(fx + 3, 1, 100), [], Game.L_WORLD).is_empty()
+	var open := Game.ray(Vector3(fx - 3, 1, Game.city.AIR_GATE_Z), Vector3(fx + 3, 1, Game.city.AIR_GATE_Z), [], Game.L_WORLD).is_empty()
+	print("[life] airfield fence: blocks at z=100 %s, entrance open %s" % [blocked, open])
+	var p = Game.player
+	p.global_position = Vector3(fx - 22.0, 0.2, Game.city.AIR_GATE_Z - 6.0)
+	Game.cam_rig.yaw = -PI / 2 - 0.25
+	Game.cam_rig.pitch = -0.06
+	await _wait(0.6)
+	await _shot("44_airfield_entrance")
+
+
+func _property(p) -> void:
+	var es = Game.story.estate
+	var pr: Dictionary = Game.city.properties[0]
+	Game.money = 6000
+	p.global_position = pr.door + Vector3(0, 0.2, -1.6)
+	Game.cam_rig.yaw = 0.0
+	Game.cam_rig.pitch = -0.1
+	await _wait(0.3)
+	print("[life] at the %s door: '%s'" % [pr.name, p.hint()])
+	await _shot("45_property_door")
+	Game.story.interact()
+	print("[life] bought it: mine=%s money=%d sign='%s'" % [es.mine(0), Game.money, pr.sign.text.replace("\n", " ")])
+	p.global_position = pr.door + Vector3(0, 0.2, 4.0)
+	Game.cam_rig.yaw = PI
+	await _wait(0.3)
+	print("[life] inside: hint='%s' menu=%s" % [p.hint(), Game.story.panel().get_slice("\n", 0)])
+	# Lying low: the heat drops much faster in here
+	Game.heat = 2.5
+	Game.last_crime = Game.now() - 5.0
+	await _wait(3.0)
+	print("[life] hideout: heat 2.5 -> %.1f in 3 s" % Game.heat)
+	Game.clear_heat()
+	p.health = 50.0
+	Game.story.menu_key(0)
+	await _wait(2.0)
+	print("[life] Green: health 50 -> %.0f, speed x%.2f" % [p.health, es.speed_mult()])
+	Game.story.menu_key(1)
+	print("[life] Rush: speed x%.2f" % es.speed_mult())
+	Game.story.menu_key(3)
+	await _wait(0.8)
+	await _shot("46_rainbow")
+	print("[life] Rainbow: jump x%.1f, screen effect on=%s" % [es.jump_mult(), es._fx_rect.visible])
+	Game.story.menu_key(2)
+	await _wait(0.3)
+	print("[life] 4 doses in a row: dead=%s" % p.dead)
+	await _wait(4.6)
+	print("[life] woke up: near clinic=%s effects=%d" % [p.global_position.distance_to(Game.city.corner_pos(Game.city.CLINIC)) < 6.0, es.effects.size()])
+	for i in [1, 2]:
+		p.global_position = Game.city.properties[i].door + Vector3(0, 0.2, -6.0)
+		Game.cam_rig.yaw = 0.0
+		await _wait(0.5)
+		await _shot("47_property_%d" % i)
+
+
+func _hangar(p) -> void:
+	var es = Game.story.estate
+	var r: Rect2 = Game.city.HANGAR_RECT
+	Game.money = 100000
+	p.global_position = Vector3(r.position.x - 14.0, 0.2, r.get_center().y + 6.0)
+	Game.cam_rig.yaw = -PI / 2 + 0.3
+	Game.cam_rig.pitch = -0.05
+	await _wait(0.5)
+	await _shot("48_hangar")
+	p.global_position = Vector3(r.end.x - 4.0, 0.2, r.position.y + 5.0)
+	await _wait(0.3)
+	print("[life] in the hangar: hint='%s'" % p.hint())
+	Game.story.menu_key(0)
+	Game.story.menu_key(1)
+	Game.story.menu_key(2)
+	print("[life] rented a bay and bought 2 planes: bay=%s money=%d" % [es.bay, Game.money])
+	Game.story.menu_key(3)
+	await _wait(0.5)
+	var plane: Node3D = null
+	for v in get_tree().get_nodes_in_group("vehicle"):
+		if v.has_method("is_plane") and Game.city.in_hangar(v.global_position):
+			plane = v
+	print("[life] rolled out: %s %s owner=%s, bay=%s" % [plane != null, plane.kind_name() if plane else "", plane.get_meta("owner", -1) if plane else -1, es.bay])
+	Game.cam_rig.yaw = PI / 2
+	await _wait(0.3)
+	await _shot("49_hangar_inside")
+	# Fly it a bit: S pulls the nose up now
+	p.global_position = plane.global_position + Vector3(0, 0.2, 4.0)
+	await _wait(0.2)
+	p._try_enter()
+	print("[life] in my plane: %s, heat=%.1f" % [p.vehicle == plane, Game.heat])
+	plane.global_position = Vector3(555, 120, 200)
+	plane.rotation = Vector3(0, PI, 0)
+	plane.speed = 40.0
+	plane.throttle = 1.0
+	await _wait(0.3)
+	var pitch0: float = plane.rotation.x
+	Input.action_press("back")
+	await _wait(0.8)
+	Input.action_release("back")
+	var pitch_s: float = plane.rotation.x
+	Input.action_press("forward")
+	await _wait(1.2)
+	Input.action_release("forward")
+	print("[life] plane: S pitch %.2f -> %.2f (up), then W -> %.2f (down)" % [pitch0, pitch_s, plane.rotation.x])
+	var yaw0: float = Game.cam_rig.yaw
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	var ev := InputEventMouseMotion.new()
+	ev.relative = Vector2(300, 0)
+	Game.cam_rig._unhandled_input(ev)
+	await _wait(0.1)
+	print("[life] mouse in the plane: camera turned %.2f rad (look %.2f), plane roll input %.2f" % [wrapf(Game.cam_rig.yaw - yaw0, -PI, PI), Game.cam_rig.look_yaw, plane._roll_in])
+	await _shot("50_plane_look")
+	# Back in the hangar and put away
+	plane.rotation = Vector3(0, PI / 2, 0)
+	plane.velocity = Vector3.ZERO
+	plane.air_time = 0.0
+	plane.last_vy = 0.0
+	plane.speed = 0.0
+	plane.throttle = 0.0
+	plane.global_position = Vector3(r.position.x + 13.0, 0.1, r.get_center().y)
+	await _wait(0.5)
+	p.exit_vehicle()
+	await _wait(0.3)
+	print("[life] parked at %s in the hangar=%s wrecked=%s health=%.0f" % [plane.global_position.snapped(Vector3.ONE * 0.1), Game.city.in_hangar(plane.global_position), plane.wrecked, plane.health])
+	p.global_position = Vector3(r.end.x - 4.0, 0.2, r.position.y + 5.0)
+	await _wait(0.2)
+	Game.story.menu_key(4)
+	await _wait(0.2)
+	print("[life] stored it: bay=%s plane gone=%s" % [es.bay, not is_instance_valid(plane) or plane.is_queued_for_deletion()])
+	# Busted: the planes in the bay stay ours
+	p._lose_everything()
+	print("[life] after losing everything: hangar=%s bay=%s" % [es.hangar, es.bay])
+
+
+func _shot(name: String) -> void:
+	if not shots:
+		return
+	await RenderingServer.frame_post_draw
+	DirAccess.make_dir_recursive_absolute("user://shots")
+	get_viewport().get_texture().get_image().save_png("user://shots/%s.png" % name)
+
+
+func _wait(s: float) -> void:
+	await get_tree().create_timer(s).timeout

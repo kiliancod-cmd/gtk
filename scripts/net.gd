@@ -26,11 +26,16 @@ extends Node
 ## handcuffs a robber who gave up (or can barely stand), puts them in the back
 ## of a car and drives them to the station's booking bay. Booked or killed by
 ## the police, a robber loses everything; half their cash goes to the cop.
+## A booked robber then sits in an interrogation room, where that cop can
+## lean on them for a confession bonus (jail.gd).
+##
+## Also shared: who owns each property (estate.gd), and planes rolled out of
+## or put away in the private hangar.
 
 const PORT := 24565
 const MAX_PLAYERS := 6
 const TEAM_SIZE := 3
-const VERSION := 7
+const VERSION := 8
 const SEND_RATE := 20.0
 # Robbers wear warm colours, cops are told apart by blue name tags
 const SLOT_COLORS := [Color(0.92, 0.32, 0.22), Color(0.98, 0.62, 0.15), Color(0.72, 0.32, 0.88),
@@ -231,6 +236,8 @@ func _on_peer_disconnected(id: int) -> void:
 		if is_instance_valid(puppets[id]):
 			puppets[id].queue_free()
 		puppets.erase(id)
+	if Game.story:
+		Game.story.estate.free_owner(id)
 	# Their vehicles stay where they are and go back to the host
 	for key in vehicles:
 		var v = vehicles[key]
@@ -417,6 +424,9 @@ func _ready_to_play() -> void:
 		_pending.append(_ready_to_play.bind())
 		return
 	var id := multiplayer.get_remote_sender_id()
+	if Game.story:
+		for i in Game.story.estate.owned_by_me():
+			_estate.rpc_id(id, i, my_name)
 	for key in vehicles:
 		var v = vehicles[key]
 		if not is_instance_valid(v) or v.net_owner != my_id():
@@ -712,8 +722,79 @@ func _book() -> void:
 	if not world_ready or Game.player == null or team_of(cop) != "cop" or my_team != "robber":
 		return
 	say_all("%s booked %s" % [roster[cop].name if roster.has(cop) else "The police", my_name])
-	_bounty.rpc_id(cop, int(Game.money * 0.5), my_name, Game.stars(), true)
-	Game.player.booked()
+	var stars := Game.stars()
+	_bounty.rpc_id(cop, int(Game.money * 0.5), my_name, stars, true)
+	Game.story.jail.lock_up(cop, stars)
+
+
+## The cop leans on the robber in the interrogation room (action 0-3).
+func interrogate(peer: int, action: int) -> void:
+	if active:
+		_interrogate.rpc_id(peer, action)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _interrogate(action: int) -> void:
+	var cop := multiplayer.get_remote_sender_id()
+	if world_ready and Game.story and team_of(cop) == "cop":
+		Game.story.jail.hit(clampi(action, 0, 3))
+
+
+## The robber in the chair tells the cop how it's going.
+func jail_state(cop: int, resist: float, left: float) -> void:
+	if active and roster.has(cop):
+		_jail_state.rpc_id(cop, resist, left)
+
+
+@rpc("any_peer", "call_remote", "unreliable_ordered", 4)
+func _jail_state(resist: float, left: float) -> void:
+	if world_ready and Game.story:
+		Game.story.jail.state_from(multiplayer.get_remote_sender_id(), resist, left)
+
+
+func confessed(cop: int, stars: int) -> void:
+	if active and roster.has(cop):
+		_confessed.rpc_id(cop, stars)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _confessed(stars: int) -> void:
+	if world_ready and Game.story and my_team == "cop":
+		Game.story.jail.confession(multiplayer.get_remote_sender_id(), clampi(stars, 0, 5))
+
+
+# ---------------------------------------------------------------- property and the hangar
+
+## We bought property i: everyone sees it's ours.
+func estate_owner(i: int) -> void:
+	if active:
+		_estate.rpc(i, my_name)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _estate(i: int, who: String) -> void:
+	if not world_ready:
+		_pending.append(_estate.bind(i, who))
+		return
+	if Game.story and i >= 0 and i < Game.city.properties.size():
+		Game.story.estate.set_owner_of(i, multiplayer.get_remote_sender_id(), who)
+
+
+## A vehicle went into the hangar: gone for everybody.
+func remove_vehicle(v: Node3D) -> void:
+	if active and v.net_key != "":
+		vehicles.erase(v.net_key)
+		_unspawn.rpc(v.net_key)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _unspawn(key: String) -> void:
+	var v = vehicles.get(key)
+	vehicles.erase(key)
+	if v != null and is_instance_valid(v):
+		if Game.player and Game.player.vehicle == v:
+			Game.player.exit_vehicle()
+		v.queue_free()
 
 
 # ---------------------------------------------------------------- shots and explosions

@@ -23,6 +23,11 @@ A voxel open-world game made with [Godot 4.8](https://godotengine.org). You walk
 | Break into a house | Hold E at its front door |
 | Buy at the gun shop | 1 to 5 while standing inside |
 | Buy / steal a car at the dealer | E buys it, F steals it |
+| Pick a car's lock | F, then F again each time the pin is in the green |
+| Buy a hideout, take something from the stash | E at its door, then 1 to 4 inside |
+| Private hangar at the airfield | 1 to 5 while standing inside |
+| Interrogation room (cops) | E at the booking bay, then 1 to 4 |
+| Hold out under questioning (convicts) | Tap Space |
 | Hands up (give yourself up) | X |
 | Handcuff someone (cops) | Hold E next to them |
 | Put a prisoner in the back (cops) | F next to the car |
@@ -31,7 +36,7 @@ A voxel open-world game made with [Godot 4.8](https://godotengine.org). You walk
 | Show / hide controls | H |
 | Free the mouse | Esc (click to grab it again) |
 
-**Flying:** Shift gives more power, Ctrl less. W pulls the nose up, S pushes it down, A/D bank left and right (let go and the wings level out), Q/E rudder; the mouse steers too. Left click fires rockets. Give it full power on the runway, then hold W to take off. Press F in the air to bail out with a parachute.
+**Flying:** Shift gives more power, Ctrl less. Like a real control stick, S pulls the nose up and W pushes it down; A/D bank left and right (let go and the wings level out), Q/E rudder. The mouse only moves the camera, so you can look around while you fly; it swings back behind the plane after a couple of seconds. Left click fires rockets. Give it full power on the runway, then hold S to take off. Press F in the air to bail out with a parachute.
 
 **Fighter jet:** same controls as the plane. Throttle all the way up lights the afterburner. Left click fires the cannon (it takes chunks out of walls), right click fires missiles. Getting out in the air fires the ejection seat.
 
@@ -52,7 +57,12 @@ In the start menu you pick a side. It counts online (up to 3 convicts against up
 
 - **Mugging and hold-ups:** E robs a person with your gun out. To hold up a shop you need a gun: walk in, aim at the clerk and keep aiming.
 - **Burglary:** houses have a front door. Hold E there to break in and grab what's inside ($80–420). The house alarm may go off (less often with a lock pick), or a neighbour may call it in. The same house is empty for a while afterwards.
-- **Carjacking and car theft:** F next to a car. Taking a parked car, a police cruiser, a plane or something off the dealer's lot gets reported.
+- **Locked cars:** parked cars that aren't yours are locked. F starts picking the lock: a pin slides back and forth, and you press F each time it is in the green zone, three times in a row. Every hit makes the pin faster, and a miss can set off the car alarm (which brings the police). A lock pick from Cubeburg Arms makes the green zone bigger, needs only two hits and sets off fewer alarms. Once you're in, that car stays unlocked for you.
+- **Carjacking and car theft:** F next to a car with a driver throws them out. Taking a parked car, a police cruiser, a plane or something off the dealer's lot gets reported.
+- **Seen by a cop:** if a police officer or a passing cruiser sees you picking a lock or pulling someone out of their car, they come to arrest you. Officers who come for an arrest don't shoot: they run up and grab you, and if they hold on for a second and a half you're busted. Run, or fight back, but shooting at them (or 3 stars or more) turns it back into a gunfight.
+- **Hideouts:** three places in the city are for sale, for convicts only: **The Shack** ($4,000, a run-down cabin on the south-east edge), the **Downtown Loft** ($15,000) and the **Hillside Villa** ($45,000, with a pool). Each one is yours until you leave the game, even if you're busted, and online everyone sees whose it is. Inside, the heat comes off you much faster, and the stash sells four made-up drugs: **Green** ($40, heals you, slows you down a bit), **Rush** ($150, you run much faster), **Numb** ($250, bullets hurt half as much) and **Rainbow** ($400, the world melts and you jump like a cat). Each lasts under a minute and bends the screen in its own way. Four doses within two minutes is an overdose.
+- **Private hangar** at the airfield, just inside the main entrance: rent a bay for $20,000 (anyone can), then buy a **Trainer** ($18,000), **Tourer** ($25,000) or the faster **Sport** ($40,000). Your bay holds four planes. Roll one out, fly it, park it back inside and put it away. Planes in your bay are safe when you're busted; planes left outside are gone.
+- **Air base:** soldiers guard the gate. Walk in and they tell you to turn around; stay more than a few seconds, or come back in a stolen jet or tank, and they open fire. Cops are let through.
 - **Cubeburg Arms** (two shops in town): Glock $250, sawed-off $900, rocket launcher $5,000, ammo boxes, body armour $350 (soaks up most of the damage until it is used up) and a lock pick $200. Stand inside and press 1 to 5.
 - **Cubeburg Motors** (car dealer): five cars from $1,600 to $14,000. E buys one, F steals it. A car you bought is yours: nobody calls the police when you get in. Planes at the airfield cost $25,000.
 - **Busted:** if the police arrest you, or kill you while chasing you, you lose your cash, guns, armour, lock pick and the cars you bought, and walk out of the prison gate again with nothing. Any other death sends you to the clinic, as before, with a 10% bill.
@@ -62,7 +72,8 @@ In the start menu you pick a side. It counts online (up to 3 convicts against up
 
 - **Calls:** every gunshot, robbery, burglary or theft by a convict comes over the radio with its street corner ("Armed robbery, Oak Ave & 5th St"). A red beam of light marks the spot in the city and on the minimap, with the distance shown. Calls fade after a while or once you get there.
 - **Arrests:** a convict who has put their hands up, or who is badly hurt, can be handcuffed: hold E next to them. They walk behind you. Next to a car, F puts them in the back seat. Drive them to the yellow **booking bay** behind the police station (a blue beam shows the way). Booking pays half their cash plus $400 and $200 per wanted star. You can also shoot convicts if you have to: that pays half their cash plus $150 and $100 per star.
-- **No convicts online?** The radio still sends you after AI suspects (muggings, shots fired, armed robberies). Point your gun at one and they usually give up. Cuff them and bring them in for $350.
+- **Interrogation:** a convict you book doesn't go straight back to the prison gate. They sit in the interrogation room at the jail for 40 seconds first. Press E at the booking bay to go in after them, then 1 to 4: **slap** them, shine the **desk lamp** in their face, play **loud music**, or **offer a deal** (only works once they're cracking). Each one wears down how long they hold out; the convict taps Space to hold out longer. If they talk before the time runs out, you get a bonus of $300 plus $150 per star they had. It's all slapstick, nobody gets hurt. This is why an arrest pays better than a kill. The exit sign takes you back to the station.
+- **No convicts online?** The radio still sends you after AI suspects (muggings, shots fired, armed robberies). Point your gun at one and they usually give up. Cuff them and bring them in for $350, then question them for $150 more.
 
 **Rules for both:** cops are never wanted, the AI police are on their side and they can't rob anyone. No friendly fire: teammates' bullets, rockets and cars can't hurt you (their explosions still break walls and wreck cars). Convicts' name tags show their wanted stars; cops' tags say POLICE.
 
@@ -83,7 +94,7 @@ It is made for [Tailscale](https://tailscale.com), which puts your computers on 
 
 The first time you host, Windows asks whether Godot may use the network: allow it, or friends cannot connect. On the same Wi-Fi it also works without Tailscale, using the host's Wi-Fi address.
 
-What is shared: every player (dressed for their team, with a name tag and a marker on the minimap), the cars, planes, jets and tanks they use (including where each tank's turret points), shots, rockets, explosions and all building damage. You can shoot and run over each other. Pedestrians, traffic and police are separate for each player, and so are money and wanted level.
+What is shared: every player (dressed for their team, with a name tag and a marker on the minimap), the cars, planes, jets and tanks they use (including where each tank's turret points), shots, rockets, explosions, all building damage, who owns which hideout, and the interrogation room. You can shoot and run over each other. Pedestrians, traffic and police are separate for each player, and so are money and wanted level.
 
 ## What's in it
 
@@ -99,8 +110,8 @@ What is shared: every player (dressed for their team, with a name tag and a mark
 - **Driving:** each car has an engine with a torque curve and an automatic gearbox that shifts up and down by itself (it holds gears longer when you floor it and kicks down when you need power). Press S to brake; once stopped, keep holding S to reverse. Space is the handbrake, for sliding round corners. Roughly: a family car does 0–80 km/h in 11 s and tops out near 95 km/h, the police manage 115 km/h, sports cars do 0–80 in 4 s and reach about 145 km/h. The dashboard shows speed, gear and rpm.
 - **Sound:** all sound effects are generated in code when the game starts (footsteps, gunshots, explosions, engines, tire screeches, crashes, police sirens, plane propellers, shop alarms, cash pickups). No audio files needed. Engines are built from individual cylinder firings (a four-cylinder for normal cars, a deep, burbly V8 for sports cars), recorded at a low and a high rpm and blended to follow the engine's rpm, so you hear every gear change. Engines start with a starter motor, sports cars pop and crackle when you shift or lift off.
 - **Wanted level (0–5 stars):** police cars chase you, officers get out and shoot. Stay out of their sight to cool off.
-- **Airfield** east of the city with small high-wing planes that can take off, crash, and fire rockets. The engine needs a moment to spool up; give it full throttle down the runway and pull up at about 90 km/h. The plane tops out around 160 km/h, climbing costs speed and diving gains it, and below about 70 km/h the wings stall and the nose drops (the HUD warns you). Bank to turn. Ailerons, elevator and rudder move with your controls, and the nav lights and strobes blink.
-- **Air base** south of the city, past the guarded gate at the end of the main southern street: hangars, barracks, a control tower, fuel tanks, a radar and a long runway. Two **fighter jets** (one on the apron, one waiting at the west end of the runway) and two **tanks** by the gate. Taking one is a serious crime.
+- **Airfield** east of the city behind a fence, with an official main entrance on its access road (gatehouses, flags, a barrier and an arch sign) and the private hangar just inside. Small high-wing planes that can take off, crash, and fire rockets. The engine needs a moment to spool up; give it full throttle down the runway and pull up at about 90 km/h. The plane tops out around 160 km/h, climbing costs speed and diving gains it, and below about 70 km/h the wings stall and the nose drops (the HUD warns you). Bank to turn. Ailerons, elevator and rudder move with your controls, and the nav lights and strobes blink.
+- **Air base** south of the city, past the gate at the end of the main southern street, where four armed soldiers stand guard: hangars, barracks, a control tower, fuel tanks, a radar and a long runway. Two **fighter jets** (one on the apron, one waiting at the west end of the runway) and two **tanks** by the gate. Taking one is a serious crime.
   - **Jet:** the turbine spools up over a few seconds. It lifts off at about 220 km/h after roughly 130 m of runway, reaches about 400 km/h on afterburner and can climb straight up. The gear tucks away in flight, and the exhaust glows orange on afterburner.
   - **Tank:** slow (about 40 km/h) but very hard to destroy. It drives straight through walls, shoves cars aside and runs people over. Its shells blow bigger holes than rockets. The tracks and wheels turn as it drives and the barrel recoils when it fires.
 - If you die (and weren't busted) you wake up at the clinic and pay 10% of your cash as a medical bill.
@@ -112,7 +123,9 @@ main.tscn             entry scene (everything is built in code)
 scripts/game.gd       global state: money, wanted level, explosions, effects
 scripts/main.gd       world setup, spawning traffic/people/police
 scripts/city.gd       city generator (districts, buildings, shops, parks, street decor, prison, police station, car dealer, waiting room, airfield, air base)
-scripts/story.gd      the story rules: waiting room, release from prison, radio calls, arrests, booking, burglary, buying guns and cars
+scripts/story.gd      the story rules: waiting room, release from prison, radio calls, arrests, booking, burglary, buying guns and cars, lock picking, the air base guards
+scripts/estate.gd     hideouts and their stash, and the private hangar
+scripts/jail.gd       the interrogation room
 scripts/humanoid.gd   blocky people, their walk cycle, and knocking off limbs
 scripts/voxel_building.gd  destructible voxel buildings, and when they lose their footing
 scripts/falling_chunk.gd   building pieces that break off, topple and fall
@@ -132,13 +145,14 @@ scripts/net.gd        online play: hosting, joining, keeping players in sync
 scripts/remote_player.gd  other players as seen on your screen
 scripts/menu.gd       start menu (menu.tscn is the first scene)
 tests/smoke.tscn      automated test that plays through the main features
-tests/story.tscn      a convict's career (add  -- cop  for a cop's shift: radio call, arrest, booking)
+tests/story.tscn      a convict's career (add  -- cop  for a cop's shift: radio call, arrest, booking, interrogation)
+tests/life.tscn       lock picking, a cop who sees it, the soldiers, the airfield fence, a hideout and its stash, the hangar, plane controls
 tests/perf.tscn       timing check: load time and the cost of explosions and collapses
 tests/military.tscn   building toppling, fighter jet and tank check
 tests/teams.tscn      both teams' guns and rules, solo
 tests/traffic.tscn    traffic giving way at crosswalks, passing obstacles, lamp posts
 tests/drive.tscn      driving check: acceleration, gear changes, top speed, braking
-tests/net_test.gd     online test: waiting room, start, a cop arresting a convict, host and up to 5 clients on one computer (commands at the top of the file)
+tests/net_test.gd     online test: waiting room, start, a cop arresting and questioning a convict, lock picking, hideouts, host and up to 5 clients on one computer (commands at the top of the file)
 ```
 
 Run the automated test from a terminal:

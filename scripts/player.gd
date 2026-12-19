@@ -3,7 +3,10 @@ extends CharacterBody3D
 ## Convicts start with their fists and buy guns at Cubeburg Arms; cops carry
 ## a Glock, a pump shotgun and an AR-15 (see weapons.gd). Cops don't rob anyone.
 ## A robber can give up (X, hands up). Handcuffed, they are walked along by
-## the cop, ride in the back of the car and are booked at the station.
+## the cop, ride in the back of the car and are booked at the station, then
+## sit in the interrogation room for a while (jail.gd).
+## AI officers who catch a car thief (or anyone with a low wanted level who
+## isn't shooting back) try to cuff them: get away from them, fast.
 
 const Humanoid = preload("res://scripts/humanoid.gd")
 const Weapons = preload("res://scripts/weapons.gd")
@@ -32,6 +35,10 @@ var seat: Node3D = null       # the car we ride in the back of, in cuffs
 var _police_hit_t := -100.0   # when the AI police last hurt us
 var _loose_t := 0.0           # how long our cop has been gone
 var _stuck_t := 0.0           # walking in cuffs but not getting anywhere
+var jailed := false           # sitting in the interrogation room
+var death_text := ""          # what the screen says when we go down ("" = the usual)
+var _grab_t := 0.0            # an AI officer is putting the cuffs on us
+var _grab_seen := -100.0
 
 
 func _ready() -> void:
@@ -119,9 +126,16 @@ func _physics_process(delta: float) -> void:
 	var input := Input.get_vector("left", "right", "forward", "back")
 	var dir := Vector3(input.x, 0, input.y).rotated(Vector3.UP, yaw)
 	var spd := 9.0 if Input.is_action_pressed("sprint") else 5.0
+	var estate = Game.story.estate if Game.story else null
+	if estate:
+		spd *= estate.speed_mult()
 	var lobby: bool = Net.active and Net.phase == "lobby"
-	if hands_up:
+	if hands_up or jailed:
 		dir = Vector3.ZERO
+	# An officer's hands on us: it takes them a moment, unless we get away
+	if Game.now() - _grab_seen > 0.3 and _grab_t > 0.0:
+		_grab_t = 0.0
+		Game.hud.set_progress(-1.0, "")
 	if cuffed:
 		# Walked along by the cop
 		dir = _escort(delta)
@@ -136,8 +150,8 @@ func _physics_process(delta: float) -> void:
 		if fall_speed < -16.0:
 			take_damage((-fall_speed - 16.0) * 6.0, null, global_position)
 		fall_speed = 0.0
-		if Input.is_action_just_pressed("jump"):
-			velocity.y = 6.5
+		if Input.is_action_just_pressed("jump") and not jailed:
+			velocity.y = 6.5 * (estate.jump_mult() if estate else 1.0)
 	else:
 		velocity.y -= 20.0 * delta
 		if parachute:
@@ -148,7 +162,7 @@ func _physics_process(delta: float) -> void:
 		parachute = false
 	chute.visible = parachute
 
-	var free := not (hands_up or cuffed or lobby)
+	var free := not (hands_up or cuffed or lobby or jailed)
 	aiming = free and (Input.is_action_pressed("aim") or Input.is_action_pressed("shoot"))
 	if aiming:
 		model.rotation.y = lerp_angle(model.rotation.y, yaw, 0.5)
@@ -162,11 +176,10 @@ func _physics_process(delta: float) -> void:
 		hands_up = not hands_up
 		if hands_up:
 			Game.say("Hands up. A cop can cuff you now (X puts them down)")
-	var shop: bool = Game.story != null and Game.story.in_gun_shop()
 	for i in 5:
 		if Input.is_action_just_pressed("w%d" % (i + 1)):
-			if shop:
-				Game.story.shop_key(i)
+			if Game.story and Game.story.menu_key(i):
+				pass    # the gun shop, the stash, the hangar or the interrogation room
 			elif free:
 				_select(i)
 	if global_position.y < -30.0:
@@ -264,6 +277,8 @@ func _shoot(w: Dictionary) -> void:
 		Game.puff(muzzle + d * 0.4, Color(0.75, 0.72, 0.68, 0.6), 0.5, 0.5)
 	Sfx.play(snd, muzzle, 2.0 if w.pellets > 1 else 0.0, randf_range(0.96, 1.04), 16.0)
 	Game.alert(global_position, 35.0)
+	if Game.stars() >= 1:
+		Game.resist_t = Game.now()   # shooting while the police are after us: no more arrest, they shoot back
 	if Game.heat < 1.0:
 		Game.crime(0.1)
 	else:
@@ -306,6 +321,8 @@ func _punch(w: Dictionary) -> void:
 func hint() -> String:
 	if dead:
 		return ""
+	if jailed:
+		return Game.story.jail.hint() if Game.story else ""
 	if seat:
 		return "In the back of a police car, on the way to be booked"
 	if cuffed:
@@ -380,9 +397,16 @@ func _try_enter() -> void:
 	if Game.story and Game.story.seat_suspects():
 		return
 	var v := _nearest_vehicle()
-	if v and Game.story:
+	if Game.story and Game.story.try_steal(v):
+		return    # locked: picking it first
+	if v:
+		enter_vehicle(v)
+
+
+func enter_vehicle(v: Node3D) -> void:
+	if Game.story:
 		Game.story.entering(v)
-	if v and v.enter(self):
+	if v.enter(self):
 		Net.claim(v)
 		vehicle = v
 		Sfx.play("door", v.global_position, -2.0, 1.0, 4.0)
@@ -427,8 +451,10 @@ func take_damage(amount: float, src: Node, _pos = null) -> void:
 		return
 	if vehicle and src != vehicle:
 		return
-	if blast_shield or seat:
+	if blast_shield or seat or jailed:
 		return
+	if Game.story:
+		amount *= Game.story.estate.damage_mult()
 	if src != null and (src.get("is_cop") == true or (src.get("police") == true and src.get("driver") == "police")):
 		_police_hit_t = Game.now()
 	if Game.armour > 0.0:
@@ -467,7 +493,11 @@ func die() -> void:
 	tw.tween_property(model, "rotation:x", PI / 2, 0.4)
 	_busted = Net.my_team == "robber" and (_killed_by_cop() or Game.now() - _police_hit_t < 6.0)
 	Net.report_death(_busted)
-	Game.hud.big_text("BUSTED" if _busted else "FLATTENED", 3.5)
+	Game.hud.big_text("BUSTED" if _busted else (death_text if death_text != "" else "FLATTENED"), 3.5)
+	death_text = ""
+	_grab_t = 0.0
+	if Game.story:
+		Game.story.estate.sober_up()
 	await get_tree().create_timer(4.0).timeout
 	_respawn()
 
@@ -507,6 +537,8 @@ func _lose_everything() -> void:
 	Game.armour = 0.0
 	Game.lockpick = false
 	Game.clear_heat()
+	if Game.story:
+		Game.story.estate.sober_up()
 	weapons = Weapons.loadout(Net.my_team)
 	wi = 0
 	reloading = 0.0
@@ -605,9 +637,59 @@ func booked() -> void:
 	Game.say("Booked. They took your cash, your guns and your wheels. A few weeks later the gate opens again.")
 
 
-## Hands up in front of an AI officer.
-func ai_arrest() -> void:
-	if dead or not hands_up:
+## Off to the interrogation room (the cop booked us): everything is gone.
+func to_jail(at: Vector3) -> void:
+	if vehicle:
+		exit_vehicle()
+	seat = null
+	cuffed = false
+	hands_up = false
+	model.cuffed = true
+	model.hands_up = false
+	_show(true)
+	_lose_everything()
+	model.set_gun(false)
+	health = 100.0
+	jailed = true
+	global_position = at
+	velocity = Vector3.ZERO
+	model.rotation = Vector3(0, PI, 0)
+	Game.cam_rig.follow(self, 3.2, 1.6)
+	Game.cam_rig.yaw = PI
+	Game.cam_rig.pitch = -0.25
+
+
+## Let out of the interrogation room: to the prison gate.
+func out_of_jail() -> void:
+	jailed = false
+	model.cuffed = false
+	model.set_gun(true)
+	global_position = spawn_point()
+	velocity = Vector3.ZERO
+	Game.cam_rig.follow(self, 4.5, 1.6)
+	Game.cam_rig.yaw = -PI / 2
+	Game.say("A few weeks later the gate opens again. No cash, no guns, no wheels.")
+
+
+## An AI officer has hold of us (called every frame they do). If they
+## manage it for long enough, we're arrested.
+func police_grab(delta: float) -> void:
+	if dead or vehicle or jailed or cuffed:
+		return
+	if Game.now() - _grab_seen > 0.3:
+		Game.say("POLICE! You're under arrest!")
+	_grab_seen = Game.now()
+	_grab_t += delta
+	Game.hud.set_progress(_grab_t / 1.5, "A cop is cuffing you! Run!")
+	if _grab_t >= 1.5:
+		_grab_t = 0.0
+		Game.hud.set_progress(-1.0, "")
+		ai_arrest(true)
+
+
+## Hands up in front of an AI officer (or caught by one: force).
+func ai_arrest(force := false) -> void:
+	if dead or not (hands_up or force):
 		return
 	Sfx.play("cuffs", global_position + Vector3.UP, 0.0, 1.0, 5.0)
 	if Net.active:

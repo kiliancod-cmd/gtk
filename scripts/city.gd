@@ -5,8 +5,10 @@ extends Node3D
 ## military air base to the south (fighter jets and tanks).
 ## The story places: Cubeburg State Prison west of town (convicts walk out of
 ## its gate), the police station, two gun shops, a car dealer, houses with
-## front doors to break into, and the waiting room where online players
-## gather before the host starts (a closed hall far off the map).
+## front doors to break into, three properties convicts can buy, a private
+## hangar at the fenced airfield, soldiers' posts at the air base gate, the
+## interrogation rooms (far off the map, like the waiting room where online
+## players gather before the host starts).
 ## The same seed gives the same city on every computer (needed online).
 
 const VB = preload("res://scripts/voxel_building.gd")
@@ -26,6 +28,15 @@ const GUN_BLOCKS := [Vector2i(1, 6), Vector2i(8, 8)]   # Cubeburg Arms (one near
 const CLINIC := Vector2i(12, 12)             # sidewalk corner where the clinic patches you up
 const LOBBY := Vector3(-460.0, 0, 60.0)      # the waiting room
 const AVENUES := ["Harbor", "Elm", "Oak", "Pine", "Maple", "Cedar", "Center", "Birch", "Willow", "Ash", "Spruce", "Walnut", "Bay"]
+const JAIL := Vector3(-460.0, 0, 170.0)     # interrogation rooms, one per convict slot
+const AIR_FENCE_X := CITY + 15.0             # the airfield's fence on the city side ...
+const AIR_GATE_Z := 280.0                    # ... with its main entrance off this street
+const HANGAR_RECT := Rect2(CITY + 107.0, 290.0, 26.0, 30.0)   # the private hangar (x, z), open to the west
+const PROPERTIES := [
+	["The Shack", Vector2i(10, 9), 4000],
+	["Downtown Loft", Vector2i(5, 4), 15000],
+	["Hillside Villa", Vector2i(0, 10), 45000],
+]
 const BASE_Z := CITY + 50.0       # the air base runs from here to BASE_Z + BASE_D
 const BASE_D := 230.0
 const GATE_X := 240.0             # where the road from the city enters the base
@@ -64,11 +75,14 @@ var houses: Array = []        # {door, out, b}: front doors you can break in thr
 var cop_spots: Array = []     # [position, yaw] of the cruisers at the station
 var dealer_spots: Array = []  # [position, yaw, sports, style, price] of the cars for sale
 var booking := Rect2()        # the station's booking bay (x, z)
+var properties: Array = []    # {name, price, rect (inside), door, sign}
+var soldier_posts: Array = [] # [position, yaw] of the guards at the air base gate
 var station_door := Vector3.ZERO
 
 
 func generate(seed_value: int) -> void:
 	rng.seed = seed_value
+	properties.resize(PROPERTIES.size())
 	_ground()
 	for bx in NB:
 		for bz in NB:
@@ -79,6 +93,8 @@ func generate(seed_value: int) -> void:
 	_airbase()
 	_prison()
 	_lobby()
+	_hangar()
+	_jail()
 	_build_decor()
 
 
@@ -244,6 +260,11 @@ func _airbase() -> void:
 			px += 6.0
 	# The west side used to be the edge of the world: fence it off too
 	_solid(Vector3(0.3, 2.6, BASE_D), Vector3(x0, 1.3, BASE_Z + BASE_D * 0.5), fence)
+	# Soldiers guard the gate: two at the barrier, two by the huts
+	soldier_posts = [
+		[Vector3(GATE_X - 4.5, 0.2, BASE_Z + 2.5), 0.0], [Vector3(GATE_X + 4.5, 0.2, BASE_Z + 2.5), 0.0],
+		[Vector3(GATE_X - 12.0, 0.2, BASE_Z - 6.5), 0.0], [Vector3(GATE_X + 12.0, 0.2, BASE_Z - 6.5), 0.0],
+	]
 	# Road from the city's southern street to the gate, and through it
 	_deco(Vector3(12, 0.03, BASE_Z - CITY + 20.0), Vector3(GATE_X, 0.025, (CITY + BASE_Z + 20.0) * 0.5 + 3.0), Color(0.2, 0.2, 0.22))
 	for s in [-1.0, 1.0]:
@@ -353,6 +374,11 @@ func _block(bx: int, bz: int) -> void:
 	if Vector2i(bx, bz) == DEALER_BLOCK:
 		_dealer(x0, z0, w)
 		return
+	for i in PROPERTIES.size():
+		if Vector2i(bx, bz) == PROPERTIES[i][1]:
+			_street_furniture(x0, z0, w, district)
+			_property(x0, z0, w, i)
+			return
 	_street_furniture(x0, z0, w, district)
 	var r := rng.randf()
 	if not keep and district != "industrial" and r < 0.08:
@@ -855,6 +881,7 @@ func _airfield() -> void:
 	_new_building(Vector3(ax + 30, 0, 140), Vector3i(24, 10, 26), Color(0.62, 0.6, 0.55), Color(0.3, 0.4, 0.45), Color(0.4, 0.4, 0.42), VB.S_WAREHOUSE)
 	var tower := _new_building(Vector3(ax + 40, 0, 95), Vector3i(4, 18, 4), Color(0.85, 0.85, 0.82), Color(0.3, 0.4, 0.45), Color(0.4, 0.4, 0.42), VB.S_PLAIN)
 	_rider(tower, -2, -2, Vector3i(8, 4, 8), Color(0.85, 0.85, 0.82), Color(0.3, 0.5, 0.6), Color(0.3, 0.3, 0.32), VB.S_CURTAIN)
+	_airfield_fence()
 	plane_spots = [
 		[Vector3(ax, 0, 10), PI],
 		[Vector3(ax + 17, 0, 70), PI],
@@ -1085,3 +1112,236 @@ static func _ordinal(n: int) -> String:
 
 func in_booking(p: Vector3) -> bool:
 	return booking.has_point(Vector2(p.x, p.z))
+
+
+func in_base(p: Vector3) -> bool:
+	return p.z > BASE_Z + 0.5 and p.x > -50.0
+
+
+func in_hangar(p: Vector3) -> bool:
+	return HANGAR_RECT.has_point(Vector2(p.x, p.z)) and p.y < 9.0
+
+
+## Which property a point is inside (-1: none).
+func property_at(p: Vector3) -> int:
+	for i in properties.size():
+		if properties[i].rect.has_point(Vector2(p.x, p.z)) and p.y < 4.0:
+			return i
+	return -1
+
+
+# ---------------------------------------------------------------- walk-in rooms
+
+## Four walls and a roof (static, can't be blown up) from (xa, za) to (xb, zb),
+## with an opening in one wall ("n" = the low-z wall, "w" = the low-x wall).
+func _room(xa: float, za: float, xb: float, zb: float, h: float, side: String, door_w: float, door_h: float,
+		wall: Color, roof: Color, floor_c: Color) -> void:
+	var cx := (xa + xb) * 0.5
+	var cz := (za + zb) * 0.5
+	var wx := xb - xa
+	var wz := zb - za
+	_deco(Vector3(wx, 0.06, wz), Vector3(cx, 0.03, cz), floor_c)
+	_solid(Vector3(wx + 0.5, 0.4, wz + 0.5), Vector3(cx, h + 0.2, cz), roof)
+	# Walls without the door
+	if side != "n":
+		_solid(Vector3(wx, h, 0.4), Vector3(cx, h * 0.5, za), wall)
+	_solid(Vector3(wx, h, 0.4), Vector3(cx, h * 0.5, zb), wall)
+	if side != "w":
+		_solid(Vector3(0.4, h, wz), Vector3(xa, h * 0.5, cz), wall)
+	_solid(Vector3(0.4, h, wz), Vector3(xb, h * 0.5, cz), wall)
+	if side == "n":
+		var part := (wx - door_w) * 0.5
+		_solid(Vector3(part, h, 0.4), Vector3(xa + part * 0.5, h * 0.5, za), wall)
+		_solid(Vector3(part, h, 0.4), Vector3(xb - part * 0.5, h * 0.5, za), wall)
+		_solid(Vector3(door_w, h - door_h, 0.4), Vector3(cx, (h + door_h) * 0.5, za), wall)
+	elif side == "w":
+		var part := (wz - door_w) * 0.5
+		_solid(Vector3(0.4, h, part), Vector3(xa, h * 0.5, za + part * 0.5), wall)
+		_solid(Vector3(0.4, h, part), Vector3(xa, h * 0.5, zb - part * 0.5), wall)
+		_solid(Vector3(0.4, h - door_h, door_w), Vector3(xa, (h + door_h) * 0.5, cz), wall)
+
+
+func _lamp_inside(p: Vector3, energy := 1.2, c := Color(1, 0.9, 0.75), r := 9.0) -> void:
+	var o := OmniLight3D.new()
+	o.position = p
+	o.omni_range = r
+	o.light_energy = energy
+	o.light_color = c
+	add_child(o)
+
+
+func _sign(text: String, p: Vector3, yaw: float, size := 90, c := Color(1, 0.95, 0.8), px := 0.014) -> Label3D:
+	var l := Label3D.new()
+	l.text = text
+	l.font_size = size
+	l.pixel_size = px
+	l.modulate = c
+	l.outline_size = 12
+	l.position = p
+	l.rotation.y = yaw
+	add_child(l)
+	return l
+
+
+# ---------------------------------------------------------------- the airfield's fence and entrance
+
+func _airfield_fence() -> void:
+	var fx := AIR_FENCE_X
+	var fence := Color(0.5, 0.52, 0.5)
+	var gap := 7.0
+	for seg in [[-49.5, AIR_GATE_Z - gap], [AIR_GATE_Z + gap, BASE_Z - 0.3]]:
+		var len: float = seg[1] - seg[0]
+		var cz: float = (seg[0] + seg[1]) * 0.5
+		_solid(Vector3(0.3, 2.6, len), Vector3(fx, 1.3, cz), fence)
+		_deco(Vector3(0.5, 0.12, len), Vector3(fx, 2.7, cz), Color(0.32, 0.32, 0.32))
+		var pz: float = seg[0] + 2.0
+		while pz < seg[1]:
+			_deco(Vector3(0.18, 3.0, 0.18), Vector3(fx - 0.2, 1.5, pz), Color(0.32, 0.34, 0.32))
+			pz += 6.0
+	# Access road from the street to the hangars (it crosses the runway)
+	var road := Color(0.2, 0.2, 0.22)
+	var rx0 := CITY + 6.0
+	var rx1 := HANGAR_RECT.position.x
+	_deco(Vector3(CITY + 60.0 - rx0, 0.035, 12), Vector3((rx0 + CITY + 60.0) * 0.5, 0.025, AIR_GATE_Z), road)
+	_deco(Vector3(rx1 - CITY + 90.0, 0.035, 12), Vector3((CITY + 90.0 + rx1) * 0.5, 0.025, AIR_GATE_Z), road)
+	var x := rx0 + 3.0
+	while x < rx1 - 2.0:
+		if x < CITY + 58.0 or x > CITY + 92.0:
+			_deco(Vector3(3, 0.045, 0.2), Vector3(x, 0.035, AIR_GATE_Z), Color(0.95, 0.85, 0.3))
+		x += 7.0
+	# Gatehouses either side, a striped barrier (up) and an arch with the name
+	for s in [-1.0, 1.0]:
+		var gz: float = AIR_GATE_Z + s * (gap + 2.2)
+		_solid(Vector3(3.2, 3.0, 3.2), Vector3(fx + 2.0, 1.5, gz), Color(0.9, 0.9, 0.86))
+		_deco(Vector3(3.8, 0.3, 3.8), Vector3(fx + 2.0, 3.15, gz), Color(0.15, 0.3, 0.55))
+		_deco(Vector3(0.05, 1.0, 2.0), Vector3(fx + 0.38, 1.9, gz), Color(0.3, 0.45, 0.55))
+		_solid(Vector3(0.5, 7.5, 0.5), Vector3(fx - 1.0, 3.75, AIR_GATE_Z + s * (gap - 0.3)), Color(0.85, 0.85, 0.85))
+		# Flags
+		_deco(Vector3(0.1, 8.5, 0.1), Vector3(fx - 3.5, 4.25, AIR_GATE_Z + s * (gap + 5.0)), Color(0.8, 0.8, 0.82))
+		_deco(Vector3(0.05, 1.1, 1.8), Vector3(fx - 3.5, 7.8, AIR_GATE_Z + s * (gap + 5.0) - 0.9), Color(0.15, 0.35, 0.75) if s < 0 else Color(0.85, 0.2, 0.15))
+	_deco(Vector3(0.7, 1.0, gap * 2.0 + 0.4), Vector3(fx - 1.0, 7.0, AIR_GATE_Z), Color(0.15, 0.3, 0.55))
+	_sign("CUBEBURG AIRFIELD  ·  MAIN ENTRANCE", Vector3(fx - 1.38, 7.0, AIR_GATE_Z), -PI / 2, 64, Color(1, 1, 1), 0.012)
+	_sign("CUBEBURG AIRFIELD  ·  MAIN ENTRANCE", Vector3(fx - 0.62, 7.0, AIR_GATE_Z), PI / 2, 64, Color(1, 1, 1), 0.012)
+	var bar := Color(0.95, 0.95, 0.95)
+	for k in 6:
+		_deco(Vector3(0.22, 0.9, 0.22), Vector3(fx + 0.6, 1.6 + k * 0.9, AIR_GATE_Z - gap + 0.8), bar if k % 2 == 0 else Color(0.85, 0.15, 0.12))
+	var board := _sign("Welcome. Planes for sale on the apron.\nPrivate hangar: bays for rent", Vector3(fx - 0.2, 1.6, AIR_GATE_Z + gap + 4.2), -PI / 2, 40, Color(0.2, 0.2, 0.25), 0.012)
+	board.outline_size = 0
+	_deco(Vector3(0.1, 1.2, 3.2), Vector3(fx - 0.12, 1.6, AIR_GATE_Z + gap + 4.2), Color(0.95, 0.95, 0.9))
+
+
+## The private hangar next to the access road: bays for rent, buy planes and
+## keep them here (see estate.gd).
+func _hangar() -> void:
+	var r := HANGAR_RECT
+	var xa := r.position.x
+	var za := r.position.y
+	var xb := r.end.x
+	var zb := r.end.y
+	_room(xa, za, xb, zb, 10.0, "w", 26.0, 7.5, Color(0.62, 0.66, 0.7), Color(0.32, 0.36, 0.42), Color(0.5, 0.5, 0.5))
+	# Apron in front, a door frame and the name
+	_deco(Vector3(16, 0.04, 30), Vector3(xa - 8.0, 0.02, (za + zb) * 0.5), Color(0.55, 0.55, 0.52))
+	_deco(Vector3(0.6, 0.6, 30), Vector3(xa - 0.3, 7.8, (za + zb) * 0.5), Color(0.95, 0.75, 0.15))
+	_sign("PRIVATE HANGAR", Vector3(xa - 0.35, 8.9, (za + zb) * 0.5), -PI / 2, 110, Color(1, 0.95, 0.8), 0.02)
+	# Inside: yellow bay lines, an office desk with a terminal, toolboxes, lights
+	for k in 3:
+		_deco(Vector3(22, 0.07, 0.25), Vector3(xa + 12.0, 0.04, za + 7.5 + k * 7.5), Color(0.95, 0.8, 0.15))
+	_solid(Vector3(3.0, 1.0, 1.2), Vector3(xb - 3.0, 0.5, za + 3.0), Color(0.35, 0.3, 0.28))
+	_deco(Vector3(0.8, 0.6, 0.1), Vector3(xb - 3.0, 1.35, za + 2.75), Color(0.3, 0.8, 1.0), true)
+	for k in 3:
+		_solid(Vector3(1.0, 1.2, 0.6), Vector3(xb - 1.0, 0.6, zb - 4.0 - k * 1.3), Color(0.8, 0.15, 0.12))
+	for k in 2:
+		_lamp_inside(Vector3(xa + 8.0 + k * 10.0, 8.5, (za + zb) * 0.5), 1.4, Color(1, 0.97, 0.9), 18.0)
+
+
+# ---------------------------------------------------------------- properties
+
+## A house convicts can buy: walk in through the front door (on the street
+## side), stash on the table. Shack, loft and villa look different.
+func _property(x0: float, z0: float, w: float, i: int) -> void:
+	var spec: Array = PROPERTIES[i]
+	var looks := [
+		[Color(0.55, 0.42, 0.33), Color(0.45, 0.3, 0.22), Color(0.4, 0.33, 0.27)],     # rusty shack
+		[Color(0.66, 0.32, 0.25), Color(0.18, 0.18, 0.2), Color(0.5, 0.36, 0.25)],     # brick loft
+		[Color(0.95, 0.94, 0.9), Color(0.75, 0.42, 0.3), Color(0.85, 0.82, 0.76)],     # white villa
+	]
+	var wall: Color = looks[i][0]
+	var roof: Color = looks[i][1]
+	var floor_c: Color = looks[i][2]
+	var xa := x0 + 6.0
+	var xb := x0 + 22.0
+	var za := z0 + 3.0
+	var zb := z0 + 15.0
+	var h := 4.0 if i < 2 else 4.6
+	# Yard first
+	_deco(Vector3(w - 2.0, 0.07, w - 2.0), Vector3(x0 + w * 0.5, 0.035, z0 + w * 0.5), Color(0.38, 0.6, 0.32) if i == 2 else Color(0.5, 0.48, 0.4))
+	_room(xa, za, xb, zb, h, "n", 2.2, 2.8, wall, roof, floor_c)
+	var door := Vector3((xa + xb) * 0.5, 0, za)
+	# Furniture: sofa, table with the stash, a TV, a rug, a lamp
+	var mid := (xa + xb) * 0.5
+	_deco(Vector3(6, 0.03, 4), Vector3(mid, 0.075, za + 7.0), [Color(0.6, 0.2, 0.2), Color(0.25, 0.3, 0.5), Color(0.75, 0.65, 0.4)][i])
+	_solid(Vector3(4.0, 0.8, 1.2), Vector3(mid, 0.4, zb - 1.0), Color(0.3, 0.32, 0.38))
+	_deco(Vector3(4.0, 0.7, 0.3), Vector3(mid, 1.15, zb - 0.45), Color(0.3, 0.32, 0.38))
+	_solid(Vector3(2.4, 0.6, 1.2), Vector3(mid, 0.3, za + 7.5), Color(0.4, 0.28, 0.18))
+	for k in 3:
+		_deco(Vector3(0.35, 0.2, 0.25), Vector3(mid - 0.6 + k * 0.6, 0.7, za + 7.5), [Color(0.3, 0.7, 0.3), Color(0.9, 0.9, 0.95), Color(0.85, 0.3, 0.6)][k])
+	_deco(Vector3(2.4, 1.4, 0.15), Vector3(xa + 0.4, 1.6, za + 7.5), Color(0.08, 0.08, 0.1), false, PI / 2)
+	_deco(Vector3(0.05, 1.2, 2.2), Vector3(xa + 0.5, 1.6, za + 7.5), Color(0.3, 0.5, 0.9), true)
+	if i == 0:
+		_deco(Vector3(1.0, 0.6, 2.0), Vector3(xb - 1.2, 0.3, za + 2.0), Color(0.45, 0.45, 0.4))   # old mattress
+		for k in 4:
+			_solid(Vector3(0.6, 0.9, 0.6), Vector3(x0 + 3.0 + k * 1.8, 0.45, z0 + 20.0), Color(0.35, 0.38, 0.3))   # junk drums
+	elif i == 1:
+		_deco(Vector3(0.12, 3.0, 9.0), Vector3(xb - 0.25, 2.0, za + 6.0), Color(0.75, 0.85, 0.95), true)   # tall window glow
+		_solid(Vector3(2.0, 1.0, 0.7), Vector3(xb - 2.0, 0.5, za + 2.0), Color(0.15, 0.15, 0.17))     # bar
+	else:
+		_deco(Vector3(10, 0.1, 6), Vector3(x0 + w * 0.5, 0.06, z0 + 21.5), Color(0.25, 0.65, 0.9))      # pool
+		_deco(Vector3(10.6, 0.12, 0.3), Vector3(x0 + w * 0.5, 0.07, z0 + 18.35), Color(0.9, 0.9, 0.88))
+		_solid(Vector3(2.0, 0.5, 1.0), Vector3(xb - 2.0, 0.25, za + 3.0), Color(0.95, 0.95, 0.95))      # white sofa
+		_tree(Vector3(x0 + 3.0, 0, z0 + 21.0))
+		_tree(Vector3(x0 + 25.0, 0, z0 + 21.0))
+	_lamp_inside(Vector3(mid, h - 0.6, za + 6.0), 1.3, Color(1, 0.85, 0.65) if i < 2 else Color(1, 0.95, 0.9))
+	_deco(Vector3(0.6, 0.1, 0.6), Vector3(mid, h - 0.05, za + 6.0), Color(1, 0.95, 0.8), true)
+	# Name over the door, and a sign that says who owns it (estate.gd fills it in)
+	_sign(spec[0], door + Vector3(0, h - 0.6, -0.25), PI, 80, Color(1, 0.95, 0.85), 0.012)
+	var tag := _sign("FOR SALE\n$%d" % spec[2], door + Vector3(-3.0, 1.6, -1.2), PI, 64, Color(0.55, 1.0, 0.55), 0.01)
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_deco(Vector3(0.1, 1.3, 0.1), door + Vector3(-3.0, 0.65, -1.2), Color(0.5, 0.4, 0.3))
+	properties[i] = ({"name": spec[0], "price": spec[2], "rect": Rect2(xa + 0.3, za + 0.3, xb - xa - 0.6, zb - za - 0.6),
+		"door": door, "sign": tag})
+
+
+# ---------------------------------------------------------------- the interrogation rooms
+
+## Three bare rooms side by side, far off the map. A booked convict sits in
+## room (slot % 3); the cop who brought them in can come and lean on them.
+func _jail() -> void:
+	for i in 3:
+		var c := jail_room(i)
+		_solid(Vector3(10, 1, 10), c + Vector3(0, -0.5, 0), Color(0.3, 0.3, 0.32))
+		_room(c.x - 4.5, c.z - 4.5, c.x + 4.5, c.z + 4.5, 3.6, "", 0.0, 0.0, Color(0.6, 0.62, 0.6), Color(0.2, 0.2, 0.22), Color(0.4, 0.4, 0.42))
+		# Table, two chairs, the "mirror", a speaker and the exit door
+		_solid(Vector3(1.6, 0.8, 1.0), c + Vector3(-2.6, 0.4, 0), Color(0.35, 0.33, 0.3))
+		_deco(Vector3(0.6, 0.06, 0.4), c + Vector3(-2.6, 0.83, 0.1), Color(0.92, 0.92, 0.9))
+		_deco(Vector3(0.5, 0.5, 0.5), c + Vector3(0, 0.25, -2.0), Color(0.25, 0.25, 0.27))
+		_deco(Vector3(5.0, 1.6, 0.08), c + Vector3(0, 1.9, -4.25), Color(0.12, 0.14, 0.18))
+		_solid(Vector3(0.7, 1.0, 0.6), c + Vector3(3.6, 0.5, -3.6), Color(0.1, 0.1, 0.12))
+		_deco(Vector3(0.5, 0.5, 0.05), c + Vector3(3.6, 0.6, -3.28), Color(0.3, 0.3, 0.32))
+		_deco(Vector3(1.3, 2.3, 0.08), c + Vector3(0, 1.15, 4.25), Color(0.4, 0.42, 0.45))
+		_sign("EXIT", c + Vector3(0, 2.6, 4.2), PI, 60, Color(0.4, 1.0, 0.5), 0.01)
+		_sign("CUBEBURG POLICE  ·  INTERROGATION %d" % (i + 1), c + Vector3(0, 3.0, -4.2), 0.0, 48, Color(0.9, 0.9, 0.85), 0.01)
+		_lamp_inside(c + Vector3(0, 3.1, 0), 1.0, Color(0.95, 1.0, 0.9), 8.0)
+		_deco(Vector3(1.2, 0.08, 0.3), c + Vector3(0, 3.35, 0), Color(0.95, 1.0, 0.9), true)
+
+
+func jail_room(i: int) -> Vector3:
+	return JAIL + Vector3(i * 14.0, 0, 0)
+
+
+## Where the prisoner sits (facing the cop) and where the cop stands.
+func jail_seat(i: int) -> Vector3:
+	return jail_room(i) + Vector3(0, 0.1, -1.2)
+
+
+func jail_cop(i: int) -> Vector3:
+	return jail_room(i) + Vector3(0, 0.1, 1.6)

@@ -142,7 +142,7 @@ func _convict() -> void:
 			pricey = v
 	p.global_position = pricey.global_position + pricey.global_transform.basis.x * 2.4 + Vector3.UP * 0.2
 	await _wait(0.3)
-	p._try_enter()
+	await _pick_open(p, pricey)
 	print("[story] stole the %s: in=%s heat=%.1f stars=%d" % [pricey.kind_name(), p.vehicle == pricey, Game.heat, Game.stars()])
 	p.exit_vehicle()
 	Game.clear_heat()
@@ -156,7 +156,7 @@ func _convict() -> void:
 				break
 	p.global_position = parked.global_position + parked.global_transform.basis.x * 2.4 + Vector3.UP * 0.2
 	await _wait(0.3)
-	p._try_enter()
+	await _pick_open(p, parked)
 	print("[story] car theft: in=%s heat=%.1f" % [p.vehicle == parked, Game.heat])
 	p.exit_vehicle()
 
@@ -253,9 +253,49 @@ func _cop() -> void:
 	var m0: int = Game.money
 	car.global_position = Vector3(r.get_center().x, 0.4, r.get_center().y)
 	await _wait(1.2)
-	print("[story] booking bay: custody=%d money %d -> %d suspect gone=%s" % [st.custody.size(), m0, Game.money, not is_instance_valid(s)])
+	print("[story] booking bay: custody=%d money %d -> %d suspect in the interrogation room=%s" % [st.custody.size(), m0, Game.money, s.state == "jailed"])
 	await _shot("37_booking")
 	p.exit_vehicle()
+	await _wait(0.3)
+	print("[story] by the bay: '%s'" % p.hint())
+	st.interact()
+	await _wait(0.5)
+	print("[story] interrogation room: in_room=%s hint='%s' suspect %.1f m away" % [st.jail.in_room(), p.hint(), s.global_position.distance_to(p.global_position)])
+	await _shot("38_interrogation")
+	m0 = Game.money
+	var presses := 0
+	var keys := [1, 2, 0, 0, 0, 3, 0, 0, 3, 0, 0, 0]
+	for k in keys:
+		if st.jail.cells.is_empty():
+			break
+		st.jail._cd[k] = 0.0
+		st.menu_key(k)
+		presses += 1
+		if k == 1:
+			await _wait(0.4)
+			await _shot("39_lamp")
+		await _wait(0.2)
+	print("[story] after %d actions: confessed=%s money %d -> %d suspect gone=%s" % [presses, st.jail.cells.is_empty(), m0, Game.money, not is_instance_valid(s) or s.is_queued_for_deletion()])
+	p.global_position = st.jail._exit_spot() + Vector3(0, 0.2, -0.5)
+	await _wait(0.2)
+	print("[story] at the exit: '%s'" % p.hint())
+	st.interact()
+	await _wait(0.3)
+	print("[story] back at the station: %s" % (p.global_position.distance_to(Game.city.station_door) < 5.0))
+
+
+## Pick a car's lock the way a player would: F each time the pin is in the green.
+func _pick_open(p, v) -> void:
+	p._try_enter()
+	var st = Game.story
+	var n := 0
+	while not st.pick.is_empty() and n < 6:
+		st.pick.pos = st.pick.zone
+		await _wait(0.05)
+		st.pick.pos = st.pick.zone
+		p._try_enter()
+		n += 1
+	await _wait(0.1)
 
 
 func _spawn_cop(at: Vector3) -> Node:

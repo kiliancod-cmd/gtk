@@ -41,6 +41,10 @@ func _ready() -> void:
 	streams["punch"] = _wav(_punch(), false, 0.75)
 	streams["cuffs"] = _wav(_clicks([[0.0, 4200.0, 2200.0], [0.09, 3600.0, 1900.0], [0.17, 4400.0, 2300.0], [0.42, 3900.0, 2000.0], [0.5, 4300.0, 2200.0]], 0.7), false, 0.6)
 	streams["radio"] = _wav(_radio(), false, 0.6)
+	# Car alarms, the interrogation room's speaker, picking a lock
+	streams["car_alarm"] = _wav(_car_alarm(), true, 0.5)
+	streams["boombox"] = _wav(_boombox(), true, 0.8)
+	streams["pick"] = _wav(_clicks([[0.0, 5200.0, 3000.0], [0.05, 4600.0, 2600.0]], 0.12), false, 0.5)
 	# Engines: each recorded at a low and a high rpm; cars fade between the two
 	# and pitch them to the current rpm (see car.gd _engine_mix)
 	streams["eng_car_lo"] = _wav(_engine_fire(1500.0, 4, 10, [[115.0, 50.0, 1.0], [265.0, 90.0, 0.75], [640.0, 200.0, 0.3]], 0.35, 1600.0, 0.08, 1.3), true, 0.8)
@@ -465,7 +469,6 @@ func _radio() -> PackedFloat32Array:
 		var t := float(i) / RATE
 		var n := _rng.randf_range(-1.0, 1.0)
 		lp += _a(3200.0) * (n - lp)
-		bp = lp - bp * 0.0
 		var stat := 0.0
 		if t < 0.12 or t > 0.58:
 			stat = (lp - _a(600.0) * lp) * 0.35
@@ -653,4 +656,50 @@ func _alarm() -> PackedFloat32Array:
 		var t := float(i) / RATE
 		var gate := 1.0 if sin(TAU * 16.0 * t) > 0.0 else 0.25
 		s[i] = (sin(TAU * 1800.0 * t) + 0.6 * sin(TAU * 2450.0 * t)) * gate
+	return s
+
+
+## A car alarm: a whooping tone that sweeps up and down, then honks.
+func _car_alarm() -> PackedFloat32Array:
+	var s := _buf(2.0)
+	var ph := 0.0
+	for i in s.size():
+		var t := float(i) / RATE
+		var f := 0.0
+		var a := 0.0
+		if t < 1.2:
+			f = 900.0 + 700.0 * absf(fmod(t * 5.0, 2.0) - 1.0)
+			a = 0.8
+		else:
+			f = 420.0
+			a = 1.0 if fmod(t - 1.2, 0.4) < 0.25 else 0.0
+		ph += TAU * f / RATE
+		s[i] = (sin(ph) + 0.4 * sin(ph * 2.0) + (0.3 * signf(sin(ph)) if t >= 1.2 else 0.0)) * a
+	return s
+
+
+## Two bars of loud, cheap dance music: kick, bass, hi-hat and a buzzy lead.
+func _boombox() -> PackedFloat32Array:
+	var bpm := 128.0
+	var beat := 60.0 / bpm
+	var s := _buf(beat * 8.0)
+	var bass := [55.0, 55.0, 65.4, 49.0]
+	var lead := [440.0, 523.3, 587.3, 523.3, 659.3, 587.3, 523.3, 392.0]
+	var hp := 0.0
+	var prev := 0.0
+	for i in s.size():
+		var t := float(i) / RATE
+		var b := int(t / beat)
+		var tb := fmod(t, beat)
+		var kick := sin(TAU * (50.0 + 90.0 * exp(-tb * 30.0)) * tb) * exp(-tb * 9.0)
+		var n := _rng.randf_range(-1.0, 1.0)
+		hp = n - prev
+		prev = n
+		var th := fmod(t + beat * 0.5, beat)
+		var hat := hp * exp(-th * 60.0) * 0.35
+		var bf: float = bass[(b / 2) % 4]
+		var bs := (fmod(t * bf, 1.0) * 2.0 - 1.0) * 0.45 * (0.6 + 0.4 * exp(-tb * 4.0))
+		var lf: float = lead[b % 8]
+		var ld: float = signf(sin(TAU * lf * t)) * 0.18 * exp(-tb * 3.0)
+		s[i] = kick + hat + bs + ld
 	return s

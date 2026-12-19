@@ -131,9 +131,9 @@ func _ready() -> void:
 		await _wait(0.25)
 		t0 += 0.25
 	print("[test] plane take-off speed reached after %.1fs (%d km/h)" % [t0, int(plane.speed * 3.6)])
-	Input.action_press("forward")
+	Input.action_press("back")
 	await _wait(1.5)
-	Input.action_release("forward")
+	Input.action_release("back")
 	await _wait(3.0)
 	Input.action_press("right")
 	await _wait(0.6)

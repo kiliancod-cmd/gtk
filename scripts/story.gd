@@ -14,9 +14,18 @@ extends Node
 ##
 ## Online, everybody first meets in the waiting room until the host starts.
 ## A cop with no robber players around gets calls about AI criminals instead.
+##
+## Parked cars are locked: picking one is a little game (press F when the pin
+## is in the green), and a slip can set off the car alarm. If a police officer
+## sees a car being picked or carjacked, they come to arrest the thief.
+## Soldiers guard the air base gate and open fire on convicts who won't leave.
+## Booked convicts sit in an interrogation room for a while first (jail.gd);
+## properties, drugs and the private hangar are in estate.gd.
 
 const NPC = preload("res://scripts/npc.gd")
 const Weapons = preload("res://scripts/weapons.gd")
+const Estate = preload("res://scripts/estate.gd")
+const Jail = preload("res://scripts/jail.gd")
 const MAP_LAYER := 1 << 10
 const START_CASH := 60
 const CUFF_TIME := 1.0
@@ -40,9 +49,20 @@ var _suspect_t := 25.0
 var _book_t := 0.0
 var _book_beam: Node3D = null
 var dispatch_hook := Callable()   # tests count the radio calls
+var estate: Node               # properties, drugs, the private hangar
+var jail: Node                 # the interrogation rooms
+var pick := {}                 # picking a car's lock: {car, hits, need, pos, dir, speed, zone, width, look_t, spotted, alarm}
+var _base_t := 0.0             # how long a convict has been inside the air base
+var _base_warn_t := 0.0
+var _base_called := false
+var soldiers_angry_until := -100.0
 
 
 func _ready() -> void:
+	estate = Estate.new()
+	add_child(estate)
+	jail = Jail.new()
+	add_child(jail)
 	if Net.active and Net.phase == "lobby":
 		_build_board()
 
@@ -144,6 +164,8 @@ func _process(delta: float) -> void:
 			_lobby(delta)
 		return
 	_holding(delta)
+	_picking(delta)
+	_base(delta)
 	_update_incidents()
 	if Net.my_team == "cop":
 		_book_t -= delta
@@ -189,8 +211,18 @@ func hint() -> String:
 	var p := Game.player
 	if not started or p.vehicle:
 		return ""
+	var j: String = jail.hint()
+	if j != "":
+		return j
+	if not pick.is_empty():
+		return "Picking the lock: press F when the pin is in the green"
 	if in_gun_shop():
 		return "Press 1 to 5 to buy"
+	if estate.in_hangar():
+		return "Private hangar: press 1 to 5 (menu on the left)"
+	var e: String = estate.hint()
+	if e != "":
+		return e
 	if Net.my_team == "cop":
 		var walking := _walking_custody()
 		if walking.size() > 0 and _car_near():
@@ -206,7 +238,9 @@ func hint() -> String:
 	var v: Node3D = p._nearest_vehicle()
 	if v and v.has_meta("price"):
 		var price: int = v.get_meta("price")
-		return "E  buy this %s for $%s     F  steal it" % [v.kind_name(), Game.hud._commas(price)]
+		return "E  buy this %s for $%s     F  %s" % [v.kind_name(), Game.hud._commas(price), "pick the lock" if _locked(v) else "steal it"]
+	if v and _locked(v):
+		return "It's locked.  F  pick the lock"
 	var h := _house_near()
 	if h >= 0:
 		if _house_cd.get(h, 0.0) > Game.now():
@@ -220,6 +254,8 @@ func interact() -> bool:
 	if not started:
 		return false
 	var p := Game.player
+	if jail.interact() or estate.interact():
+		return true
 	if Net.my_team == "cop":
 		var t = _cuff_target()
 		if t and _cuffable(t):
@@ -268,6 +304,8 @@ func seat_suspects() -> bool:
 func entering(v: Node3D) -> void:
 	if Net.my_team != "robber":
 		return
+	if v.get("driver") == "ai" and police_see(v.global_position):
+		seen("Carjacking", v.global_position)
 	var me := Net.my_id()
 	var mine: bool = v.get_meta("owner", -1) == me or v.get_meta("taken", -1) == me
 	var plane := v.has_method("is_plane") and not v.has_method("is_jet")
@@ -311,6 +349,190 @@ func forget_vehicles() -> void:
 		for k in ["owner", "taken"]:
 			if v.get_meta(k, -1) == me:
 				v.remove_meta(k)
+
+
+# ---------------------------------------------------------------- locked cars
+
+## A parked car nobody let us have: it has to be picked open first.
+func _locked(v: Node3D) -> bool:
+	if v == null or not v.has_method("is_car") or v.wrecked or Net.my_team != "robber":
+		return false
+	if v.driver != "none":
+		return false    # somebody's driving it: that's a carjacking, not a lock
+	if v.police and v.deployed:
+		return false    # left with the doors open
+	var me := Net.my_id()
+	return not (v.get_meta("owner", -1) == me or v.get_meta("taken", -1) == me or v.has_meta("unlocked"))
+
+
+## F was pressed next to v (or anywhere while picking). Returns true if
+## the lock took it.
+func try_steal(v: Node3D) -> bool:
+	if not started or Net.my_team != "robber":
+		return false
+	if not pick.is_empty():
+		_pick_press()
+		return true
+	if not _locked(v):
+		return false
+	var good := Game.lockpick
+	pick = {"car": v, "hits": 0, "need": 2 if good else 3, "pos": 0.0, "dir": 1.0, "speed": 0.75,
+		"zone": randf_range(0.3, 0.85), "width": 0.2 if good else 0.13, "look_t": 0.0, "spotted": false, "alarm": false}
+	Game.say("It's locked. Press F each time the pin is in the green (%d times)." % pick.need)
+	return true
+
+
+func _picking(delta: float) -> void:
+	if pick.is_empty():
+		return
+	var v: Node3D = pick.car
+	var p := Game.player
+	if not is_instance_valid(v) or v.wrecked or v.driver != "none" or p.dead or p.vehicle or p.hands_up \
+			or v.global_position.distance_to(p.global_position) > 4.5:
+		_pick_end()
+		return
+	pick.pos += pick.dir * pick.speed * delta
+	if pick.pos > 1.0:
+		pick.pos = 1.0
+		pick.dir = -1.0
+	elif pick.pos < 0.0:
+		pick.pos = 0.0
+		pick.dir = 1.0
+	pick.look_t -= delta
+	if pick.look_t <= 0.0 and not pick.spotted:
+		pick.look_t = 0.5
+		if police_see(v.global_position):
+			pick.spotted = true
+			seen("Car theft in progress", v.global_position)
+	Game.hud.set_lockpick(pick.pos, pick.zone, pick.width, pick.hits, pick.need)
+
+
+func _pick_press() -> void:
+	var v: Node3D = pick.car
+	if absf(pick.pos - pick.zone) <= pick.width * 0.5:
+		pick.hits += 1
+		Sfx.play("pick", v.global_position + Vector3.UP, 0.0, 1.0 + pick.hits * 0.1, 4.0)
+		if pick.hits >= pick.need:
+			v.set_meta("unlocked", true)
+			_pick_end()
+			Game.player.enter_vehicle(v)
+			return
+		pick.zone = randf_range(0.12, 0.88)
+		pick.speed *= 1.3
+		return
+	Sfx.play("click", v.global_position + Vector3.UP, -2.0, 0.6, 4.0)
+	if not pick.alarm and randf() < (0.2 if Game.lockpick else 0.35):
+		pick.alarm = true
+		var spot := Node3D.new()
+		v.add_child(spot)
+		spot.position = Vector3.UP
+		Sfx.loop(spot, "car_alarm", -1.0, 9.0)
+		get_tree().create_timer(12.0).timeout.connect(spot.queue_free)
+		Game.crime(1.0, "The pick slipped and the car alarm went off!", "Car alarm going off", v.global_position)
+	else:
+		Game.say("The pick slipped")
+
+
+func _pick_end() -> void:
+	pick = {}
+	Game.hud.set_lockpick(-1.0, 0.0, 0.0, 0, 0)
+
+
+# ---------------------------------------------------------------- the police are watching
+
+## Can a police officer (on foot, in a patrol car, or a cop player) see pos?
+func police_see(pos: Vector3) -> bool:
+	var eye := pos + Vector3.UP * 1.2
+	for c in get_tree().get_nodes_in_group("cop"):
+		if not c.dead and c.global_position.distance_to(pos) < 45.0 and _clear(c.global_position + Vector3.UP * 1.6, eye):
+			return true
+	for v in get_tree().get_nodes_in_group("police_car"):
+		if v.wrecked or not (v.driver == "ai" or v.driver == "police"):
+			continue
+		if v.global_position.distance_to(pos) < 50.0 and _clear(v.global_position + Vector3.UP * 1.6, eye):
+			return true
+	for id in Net.puppets:
+		var pup = Net.puppets[id]
+		if is_instance_valid(pup) and pup.team == "cop" and not pup.dead and pup.global_position.distance_to(pos) < 45.0 \
+				and _clear(pup.global_position + Vector3.UP * 1.6, eye):
+			return true
+	return false
+
+
+func _clear(a: Vector3, b: Vector3) -> bool:
+	return Game.ray(a, b, [], Game.L_WORLD).is_empty()
+
+
+## A cop saw us stealing: they come to arrest us.
+func seen(what: String, pos: Vector3) -> void:
+	Game.crime(1.0, "A cop saw that! They're coming to arrest you", what, pos)
+
+
+# ---------------------------------------------------------------- the air base
+
+func _base(delta: float) -> void:
+	var pos := Game.player_body().global_position
+	_base_warn_t -= delta
+	var inside: bool = Game.city.in_base(pos) and pos.y < 80.0
+	if Net.my_team == "cop":
+		if inside and _base_warn_t <= 0.0:
+			_base_warn_t = 90.0
+			Game.say("SOLDIER: Officer. Go ahead.")
+		return
+	if inside:
+		if _base_t == 0.0:
+			Game.say("SOLDIER: Halt! This is a restricted area. Leave now or we open fire!")
+		_base_t += delta
+		if _base_t > 4.0 and not _base_called:
+			_base_called = true
+			Game.crime(0.5, "The soldiers open fire!", "Intruder at the air base", pos)
+	else:
+		_base_t = 0.0
+		_base_called = false
+		var gate := Vector3(Game.city.GATE_X, 0, Game.city.BASE_Z)
+		if pos.distance_to(gate) < 28.0 and _base_warn_t <= 0.0 and Game.player.vehicle == null:
+			_base_warn_t = 30.0
+			Game.say("SOLDIER: Military base. Turn around, civilian.")
+
+
+## Do the soldiers shoot at us?
+func base_hostile() -> bool:
+	if Net.my_team != "robber" or not started:
+		return false
+	var v = Game.player.vehicle
+	if v and (v.has_method("is_jet") or v.has_method("is_tank")):
+		return true
+	return _base_t > 4.0 or Game.now() < soldiers_angry_until
+
+
+## A soldier got hurt by us.
+func soldier_hurt() -> void:
+	if Net.my_team == "robber":
+		soldiers_angry_until = Game.now() + 30.0
+
+
+# ---------------------------------------------------------------- menus (keys 1 to 5)
+
+## Menu text for the panel on the left of the screen ("" = none).
+func panel() -> String:
+	if not started:
+		return ""
+	if in_gun_shop():
+		return shop_menu()
+	var j: String = jail.panel()
+	if j != "":
+		return j
+	return estate.panel()
+
+
+## Number key i (0-based). Returns true if a menu used it.
+func menu_key(i: int) -> bool:
+	if not started:
+		return false
+	if in_gun_shop():
+		shop_key(i)
+		return true
+	return jail.key(i) or estate.key(i)
 
 
 # ---------------------------------------------------------------- the gun shop
@@ -626,9 +848,10 @@ func _check_booking() -> void:
 			var at: Vector3 = n.seat_car.global_position if n.state == "seated" and is_instance_valid(n.seat_car) else n.global_position
 			if cop_in and city.in_booking(at):
 				custody.erase(e)
-				n.queue_free()
 				Game.add_money(350, "Booked the suspect")
 				Game.hud.big_text("SUSPECT BOOKED", 2.5)
+				jail.booked_npc(n)
+				Game.say("The suspect is in the interrogation room. E here to go and make them talk.")
 			continue
 		var pup = Net.puppets.get(e.peer)
 		if pup == null or not is_instance_valid(pup) or pup.dead or (not pup.cuffed and Game.now() - e.t > 4.0):
@@ -637,6 +860,8 @@ func _check_booking() -> void:
 		if cop_in and pup.cuffed and city.in_booking(pup.global_position):
 			custody.erase(e)
 			Net.book(e.peer)
+			jail.booked_player(e.peer)
+			Game.say("%s is in the interrogation room. E here to go and make them talk." % pup.player_name)
 
 
 ## A blue beam over the booking bay while we have someone in cuffs.

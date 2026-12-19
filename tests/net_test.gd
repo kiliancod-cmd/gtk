@@ -62,11 +62,22 @@ func _ready() -> void:
 					Game.bullet_hit({"collider": pup, "position": pup.global_position + Vector3.UP, "normal": Vector3.UP}, 30.0, p)
 		1:
 			# Steal parked car 1 and drive it a bit, then get out
+			# Buy the Downtown Loft first: everyone should see it's B's
+			Game.money = 20000
+			p.global_position = Game.city.properties[1].door + Vector3(0, 0.2, -1.6)
+			await _wait(0.3)
+			Game.story.interact()
+			print("[net %s] bought the loft: mine=%s" % [me, Game.story.estate.mine(1)])
 			var car = Net.vehicles["park1"]
 			p.global_position = car.global_position + Vector3(0, 0.3, 2.5)
 			await _wait(0.3)
-			p._try_enter()
-			print("[net %s] in park1: %s" % [me, p.vehicle == car])
+			p._try_enter()   # locked: pick it
+			var tries := 0
+			while not Game.story.pick.is_empty() and tries < 6:
+				Game.story.pick.pos = Game.story.pick.zone
+				p._try_enter()
+				tries += 1
+			print("[net %s] in park1: %s (picked the lock)" % [me, p.vehicle == car])
 			Input.action_press("forward")
 			await _wait(2.0)
 			Input.action_release("forward")
@@ -98,8 +109,17 @@ func _ready() -> void:
 			Game.crime(1.4, "Holding up a shop!", "Armed robbery", p.global_position)
 			p.hands_up = true
 			print("[net %s] hands up at %s with $%d" % [me, p.global_position.snapped(Vector3.ONE), Game.money])
-			# (stay around until cop F has brought us in)
-			await _wait(14.0)
+			# Cop F brings us in; then the interrogation room
+			var jt = Game.story.jail
+			var t := 0.0
+			while not jt.jailed and t < 40.0:
+				await _wait(0.25)
+				t += 0.25
+			print("[net %s] in the interrogation room=%s money=%d at %s" % [me, jt.jailed, Game.money, p.global_position.snapped(Vector3.ONE)])
+			while jt.jailed and t < 80.0:
+				await _wait(0.25)
+				t += 0.25
+			print("[net %s] out of the interrogation room: resistance left %.0f, near the prison gate=%s" % [me, jt.resist, p.global_position.distance_to(Game.city.PRISON_GATE) < 12.0])
 		3:
 			# Rocket hit on another building
 			Game.explode(_building_at(Vector3(380, 0, 330)).global_position + Vector3(3, 1, -0.2), 3.4, 140.0, p)
@@ -139,6 +159,10 @@ func _ready() -> void:
 			print("[net %s] fired the %s" % [me, p.weapon().name])
 			await _arrest_c()
 	await _wait(8.0)
+	if Net.my_slot == 2 or Net.my_slot == 5:
+		pass
+	elif Net.is_host:
+		await _wait(32.0)    # stay up while C is brought in and questioned
 	var sum := 0
 	for b in Game.city.buildings:
 		for c in b.ccount:
@@ -153,6 +177,7 @@ func _ready() -> void:
 		print("[net %s]   sees %s (%s, holding %s) at %s" % [me, pup.player_name, pup.team, pup.model.gun_id, pup.global_position.snapped(Vector3.ONE * 0.1)])
 	print("[net %s]   my position %s, near the prison gate=%s, radio calls heard=%d (%s)" % [me, p.global_position.snapped(Vector3.ONE * 0.1),
 		p.global_position.distance_to(Game.city.PRISON_GATE) < 12.0, _calls, Game.story.dispatch_line()])
+	print("[net %s]   property owners: %s" % [me, Game.story.estate.owner_names])
 	if "shots" in OS.get_cmdline_user_args():
 		# Look back along the row of players
 		p.global_position += Vector3(6, 0, 3)
@@ -256,6 +281,25 @@ func _arrest_c() -> void:
 	car.net_send_once = true
 	await _wait(2.5)
 	print("[net %s] at the booking bay: custody=%d money %d -> %d" % [me, st.custody.size(), m0, Game.money])
+	p.exit_vehicle()
+	await _wait(0.5)
+	print("[net %s] by the bay: '%s'" % [me, p.hint()])
+	st.interact()
+	await _wait(1.0)
+	var pup = c
+	print("[net %s] in the interrogation room: %s, C %.1f m away" % [me, st.jail.in_room(), pup.global_position.distance_to(p.global_position)])
+	m0 = Game.money
+	var t := 0.0
+	var acts := 0
+	while not st.jail.cells.is_empty() and t < 30.0:
+		for k in [0, 1, 2, 3]:
+			if st.jail._cd[k] <= 0.0:
+				st.menu_key(k)
+				acts += 1
+				break
+		await _wait(0.35)
+		t += 0.35
+	print("[net %s] after %d actions in %.1fs: confessed=%s money %d -> %d" % [me, acts, t, st.jail.cells.is_empty(), m0, Game.money])
 
 
 func _wait(s: float) -> void:

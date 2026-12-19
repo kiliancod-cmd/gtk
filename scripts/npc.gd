@@ -1,8 +1,11 @@
 extends CharacterBody3D
 ## Pedestrians and police officers on foot.
 ## Pedestrians stroll the sidewalks, flee from gunfire and can be robbed.
-## Officers chase and shoot at the player while there is a wanted level, and
-## cuff a robber who puts their hands up.
+## Officers chase the player while there is a wanted level. With a low one
+## (and as long as the player isn't shooting back) they try to arrest:
+## catch them and cuff them. Otherwise they shoot. They cuff a robber who
+## puts their hands up.
+## Soldiers (role "soldier") guard the air base gate and fire on intruders.
 ## Suspects (role "suspect") are AI criminals for cop players: masked, armed,
 ## they run or shoot it out, and give up when held at gunpoint or hurt.
 
@@ -28,7 +31,9 @@ var threat := Vector3.ZERO
 var shoot_cd := 1.0
 var cash := 0
 var stuck_t := 0.0
-var role := "ped"     # ped | clerk | suspect
+var role := "ped"     # ped | clerk | suspect | soldier
+var home := Vector3.ZERO      # soldier: their post
+var home_yaw := 0.0
 var seat_car: Node3D = null   # suspect in the back of this car
 var _aim_t := 0.0
 var shape: CollisionShape3D
@@ -61,6 +66,19 @@ func _ready() -> void:
 		model.build(Color(0.18, 0.28, 0.55), Color(0.1, 0.12, 0.2), SKINS.pick_random(), HAIRS.pick_random(), Color(0.1, 0.12, 0.25))
 		health = 80.0
 		speed = 1.5
+	elif role == "soldier":
+		add_to_group("soldier")
+		var olive := Color(0.32, 0.37, 0.24)
+		model.build(olive, olive.darkened(0.25), SKINS.pick_random(), HAIRS.pick_random(), Color(0.27, 0.31, 0.2))
+		health = 120.0
+		speed = 1.6
+		model.set_weapon("ar15")
+		model.set_gun(true)
+		model.step.connect(_on_step)
+		home = global_position
+		model.rotation.y = home_yaw
+		state = "guard"
+		return
 	elif role == "suspect":
 		add_to_group("suspect")
 		model.build(Color(0.16, 0.16, 0.18), Color(0.12, 0.12, 0.14), SKINS.pick_random(), HAIRS.pick_random(), Color(0, 0, 0, 0), Color(0.07, 0.07, 0.08))
@@ -130,6 +148,9 @@ func _physics_process(delta: float) -> void:
 		return
 	if role == "suspect":
 		_suspect(delta)
+		return
+	if role == "soldier":
+		_soldier(delta)
 		return
 	_lod_acc += delta
 	var every := _lod_every()
@@ -230,10 +251,26 @@ func _chase(delta: float) -> void:
 			Game.player.ai_arrest()
 			_resume_walk()
 		return
+	# Low wanted level and they're not fighting back: arrest, don't shoot
+	var p := Game.player
+	var fighting: bool = Game.stars() >= 3 or Game.now() - Game.resist_t < 20.0
+	if not fighting and p.vehicle == null:
+		model.aiming = d < 10.0
+		_move(to.normalized() if d > 1.3 else Vector3.ZERO, 5.6, delta)
+		model.rotation.y = lerp_angle(model.rotation.y, atan2(-to.x, -to.z), 0.3)
+		if d < 2.0:
+			p.police_grab(delta)
+		return
 	var move := Vector3.ZERO
 	if d > 10.0:
 		move = to.normalized()
 	model.aiming = d < 35.0
+	if not fighting:
+		# A car thief driving off: no shooting into traffic
+		model.aiming = false
+		_move(move, 5.2, delta)
+		model.rotation.y = lerp_angle(model.rotation.y, atan2(-to.x, -to.z), 0.3)
+		return
 	_move(move, 5.2, delta)
 	model.rotation.y = lerp_angle(model.rotation.y, atan2(-to.x, -to.z), 0.3)
 	if d < 35.0 and shoot_cd <= 0.0:
@@ -269,7 +306,7 @@ func panic(from: Vector3) -> void:
 		if not dead and state == "clerk":
 			cower()
 		return
-	if dead or is_cop or state == "handsup":
+	if dead or is_cop or state == "handsup" or role == "soldier":
 		return
 	if role == "suspect":
 		if state == "walk":
@@ -309,8 +346,12 @@ func take_damage(amount: float, src: Node, pos = null) -> void:
 		model.splatter(pos, Vector3.ZERO, 2)
 	health -= amount
 	if src == Game.player or (src != null and src == Game.player.vehicle):
+		if is_cop:
+			Game.resist_t = Game.now()
 		if is_cop and Game.stars() == 0:
 			Game.crime(1.0, "Assaulting an officer")
+		if role == "soldier" and Game.story:
+			Game.story.soldier_hurt()
 	if health <= 0.0:
 		_die(src)
 		_gore(amount, src, pos)
@@ -341,7 +382,10 @@ func _die(src: Node) -> void:
 	if role == "suspect" and Net.my_team == "cop" and (src == Game.player or (src != null and src == Game.player.vehicle)):
 		Game.add_money(120, "Suspect down")
 	if src == Game.player or (src != null and src == Game.player.vehicle):
-		Game.crime(1.5 if is_cop else 1.0, "Officer down!" if is_cop else "")
+		if role == "soldier":
+			Game.crime(1.5, "Soldier down!", "Soldier killed at the air base")
+		else:
+			Game.crime(1.5 if is_cop else 1.0, "Officer down!" if is_cop else "")
 	if cash > 0:
 		Game.spawn_cash(global_position, cash)
 		cash = 0
@@ -397,6 +441,9 @@ func _suspect(delta: float) -> void:
 	shoot_cd -= delta
 	var p := Game.player
 	match state:
+		"jailed":
+			velocity = Vector3.ZERO
+			return
 		"seated":
 			if not is_instance_valid(seat_car) or seat_car.wrecked:
 				# The car is gone: out on the road, still in cuffs
@@ -505,3 +552,62 @@ func seat_in(car: Node3D) -> void:
 	seat_car = car
 	visible = false
 	shape.set_deferred("disabled", true)
+
+
+## Booked: sitting in the interrogation room, cuffed.
+func to_jail(at: Vector3) -> void:
+	state = "jailed"
+	seat_car = null
+	visible = true
+	shape.set_deferred("disabled", false)
+	global_position = at
+	model.rotation = Vector3(0, PI, 0)
+	model.cuffed = true
+	model.hands_up = false
+	model.set_gun(false)
+	if _near:
+		model.animate(0.0, 0.016)
+
+
+# ---------------------------------------------------------------- soldiers
+
+## Stand guard at the post. A convict who won't leave the base (or takes a
+## jet or a tank, or shoots at us) gets shot at.
+func _soldier(delta: float) -> void:
+	shoot_cd -= delta
+	var tgt := Game.player_body()
+	var hostile: bool = Game.story != null and Game.story.base_hostile() and Game.player_alive()
+	var aim_at := tgt.global_position + Vector3.UP * 1.0
+	var to := aim_at - global_position
+	to.y = 0
+	var d := to.length()
+	var move := Vector3.ZERO
+	_near = d < 70.0
+	if hostile and d < 110.0:
+		model.aiming = true
+		model.rotation.y = lerp_angle(model.rotation.y, atan2(-to.x, -to.z), 0.3)
+		# Go after them a little way, never far from the post
+		if d > 30.0 and home.distance_to(global_position) < 35.0:
+			move = to.normalized()
+		_move(move, 4.5, delta)
+		model.rotation.y = lerp_angle(model.rotation.y, atan2(-to.x, -to.z), 0.3)
+		if shoot_cd <= 0.0 and d < 90.0:
+			shoot_cd = randf_range(0.35, 0.6)
+			var muzzle := global_position + Vector3.UP * 1.45
+			var hit := Game.ray(muzzle, aim_at, [get_rid()])
+			if hit and (hit.collider == tgt or hit.collider == Game.player):
+				var miss := Vector3(randf_range(-2, 2), randf_range(-0.5, 2), randf_range(-2, 2))
+				if randf() < 0.35:
+					miss = Vector3.ZERO
+					tgt.take_damage(9.0 if tgt == Game.player else 14.0, self, aim_at)
+				Game.tracer(muzzle, aim_at + miss, Color(1, 0.8, 0.45))
+				Sfx.play("ar15", muzzle, -1.0, 1.05, 18.0)
+		return
+	model.aiming = false
+	var back := home - global_position
+	back.y = 0
+	if back.length() > 1.0:
+		_move(back.normalized(), 3.0, delta)
+	else:
+		_move(Vector3.ZERO, 0.0, delta)
+		model.rotation.y = lerp_angle(model.rotation.y, home_yaw, clampf(4.0 * delta, 0, 1))

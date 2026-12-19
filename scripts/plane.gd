@@ -1,7 +1,7 @@
 extends CharacterBody3D
-## A small high-wing propeller plane. Shift / Ctrl move the throttle lever, W/S
-## (or the arrow keys) pitch the nose, A/D roll, Q/E rudder, the mouse also
-## steers, left click fires rockets.
+## A small high-wing propeller plane. Shift / Ctrl move the throttle lever,
+## W pushes the nose down and S pulls it up (like a joystick; the arrow keys
+## too), A/D roll, Q/E rudder, left click fires rockets. The mouse looks around.
 ## The engine takes a moment to spool up. Thrust fades as speed builds, drag grows
 ## with speed, climbing costs speed and diving gains it. Below about 70 km/h the
 ## wings stop lifting and the nose drops (a stall). Banking is what turns the plane.
@@ -102,8 +102,12 @@ func _sounds() -> void:
 	engine.stream_paused = true
 
 
+var model_name := "Plane"    # what the hangar sold it as
+var boost := 1.0             # engine power (the hangar's sport plane has more)
+
+
 func kind_name() -> String:
-	return "Plane"
+	return model_name
 
 
 ## Engine response to the throttle lever; returns how much power it makes, 0..1.
@@ -115,7 +119,7 @@ func _spool(delta: float) -> float:
 
 ## Forward push from the engine in m/s², before drag and gravity.
 func _thrust(power: float) -> float:
-	return power * 4.6 * maxf(1.0 - speed / 75.0, 0.0)
+	return power * 4.6 * boost * maxf(1.0 - speed / (75.0 * sqrt(boost)), 0.0)
 
 
 func _drag() -> float:
@@ -231,12 +235,6 @@ func is_plane() -> bool:
 	return true
 
 
-func _unhandled_input(e: InputEvent) -> void:
-	if driver == "player" and e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		m_pitch -= e.relative.y * 0.02
-		m_roll += e.relative.x * 0.02
-
-
 func _physics_process(delta: float) -> void:
 	if net_puppet:
 		_net_follow(delta)
@@ -256,9 +254,9 @@ func _physics_process(delta: float) -> void:
 			throttle = minf(1.0, throttle + 0.5 * delta)
 		if Input.is_action_pressed("throttle_down"):
 			throttle = maxf(0.0, throttle - 0.5 * delta)
-		# W pitches the nose up, S down
-		pitch_in = clampf(Input.get_axis("back", "forward") + Input.get_axis("pitch_down", "pitch_up") + m_pitch, -1.0, 1.0)
-		roll_in = clampf(Input.get_axis("left", "right") + m_roll, -1.0, 1.0)
+		# Like a joystick: W (or up) pushes the nose down, S (or down) pulls it up
+		pitch_in = clampf(Input.get_axis("forward", "back") + Input.get_axis("pitch_up", "pitch_down"), -1.0, 1.0)
+		roll_in = clampf(Input.get_axis("left", "right"), -1.0, 1.0)
 		yaw_in = Input.get_axis("yaw_right", "yaw_left")
 		_weapons(delta)
 	else:

@@ -1,7 +1,7 @@
 extends Node3D
 ## Builds the world and keeps it populated: pedestrians, traffic,
-## planes at the airfield, cars for sale, and police that respond to your
-## wanted level. The story rules live in story.gd.
+## planes at the airfield, cars for sale, soldiers at the air base gate, and
+## police that respond to your wanted level. The story rules live in story.gd.
 
 const City = preload("res://scripts/city.gd")
 const Player = preload("res://scripts/player.gd")
@@ -90,6 +90,8 @@ func _ready() -> void:
 		var s: Array = city.military_spots[i]
 		_net_register(_spawn_military(s, counts[s[2]]), "%s%d" % [s[2], counts[s[2]]])
 		counts[s[2]] += 1
+	for s in city.soldier_posts:
+		_spawn_soldier(s)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	Game.say("Welcome to Cubeburg")
 	if Net.team_switched:
@@ -288,6 +290,14 @@ func _spawn_plane(spot: Array, scheme := -1) -> Node3D:
 	return p
 
 
+func _spawn_soldier(post: Array) -> void:
+	var n := NPC.new()
+	n.role = "soldier"
+	n.home_yaw = post[1]
+	n.position = post[0]
+	add_child(n)
+
+
 func _spawn_military(spot: Array, n := 0) -> Node3D:
 	var v: Node3D
 	if spot[2] == "jet":
@@ -317,7 +327,7 @@ func _maintain() -> void:
 	var pp := _focus()
 	var peds := 0
 	for n in get_tree().get_nodes_in_group("npc"):
-		if n.role == "clerk" or n.role == "suspect":
+		if n.role == "clerk" or n.role == "suspect" or n.role == "soldier":
 			continue
 		var d: float = n.global_position.distance_to(pp)
 		if d > 150.0 and not (n.is_cop and n.state == "chase"):
@@ -361,6 +371,16 @@ func _maintain() -> void:
 				taken = true
 		if not taken:
 			_spawn_for_sale(s)
+	# ... and soldiers back at their posts
+	var gate := Vector3(city.GATE_X, 0, city.BASE_Z)
+	if pp.distance_to(gate) > 120.0:
+		for s in city.soldier_posts:
+			var manned := false
+			for n in get_tree().get_nodes_in_group("soldier"):
+				if not n.dead and n.home.distance_to(s[0]) < 1.0:
+					manned = true
+			if not manned:
+				_spawn_soldier(s)
 	# ... and the jets and tanks at the air base
 	for s in city.military_spots:
 		var spot: Vector3 = s[0]

@@ -1,6 +1,7 @@
 extends Node3D
 ## Third-person camera. Mouse orbits on foot; behind the vehicle when driving;
-## a chase cam for planes.
+## a chase cam for planes (the mouse looks around it, and the view swings
+## back behind the plane once you leave the mouse alone).
 
 var target: Node3D
 var yaw := 0.0
@@ -10,6 +11,9 @@ var spring: SpringArm3D
 var cam: Camera3D
 var shake_amt := 0.0
 var mouse_idle := 10.0
+var look_yaw := 0.0          # in a plane: how far the mouse turned the view
+var look_pitch := 0.0
+var _chase_basis := Basis()
 
 
 func _ready() -> void:
@@ -31,6 +35,9 @@ func _ready() -> void:
 
 func follow(t: Node3D, dist: float, h: float) -> void:
 	target = t
+	_chase_basis = global_transform.basis
+	look_yaw = 0.0
+	look_pitch = 0.0
 	spring.spring_length = dist
 	height = h
 	spring.clear_excluded_objects()
@@ -49,9 +56,13 @@ func chase_mode() -> bool:
 
 
 func _unhandled_input(e: InputEvent) -> void:
-	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not chase_mode():
-		yaw -= e.relative.x * 0.0025
-		pitch = clampf(pitch - e.relative.y * 0.0025, -1.35, 0.7)
+	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		if chase_mode():
+			look_yaw = wrapf(look_yaw - e.relative.x * 0.0035, -PI, PI)
+			look_pitch = clampf(look_pitch - e.relative.y * 0.0035, -1.2, 0.9)
+		else:
+			yaw -= e.relative.x * 0.0025
+			pitch = clampf(pitch - e.relative.y * 0.0025, -1.35, 0.7)
 		mouse_idle = 0.0
 
 
@@ -68,7 +79,12 @@ func _process(delta: float) -> void:
 		var want := Basis(Vector3.UP, target.global_rotation.y) * Basis(Vector3.RIGHT, -0.18)
 		# follow pitch and roll partly so the horizon tilts with the plane
 		want = Basis(Quaternion(want).slerp(Quaternion(tb.orthonormalized()), 0.6))
-		global_transform.basis = Basis(Quaternion(global_transform.basis.orthonormalized()).slerp(Quaternion(want), clampf(4.0 * delta, 0.0, 1.0)))
+		_chase_basis = Basis(Quaternion(_chase_basis.orthonormalized()).slerp(Quaternion(want), clampf(4.0 * delta, 0.0, 1.0)))
+		# The mouse turns the view around the plane; let go and it swings back behind
+		if mouse_idle > 2.0:
+			look_yaw = lerp_angle(look_yaw, 0.0, clampf(2.0 * delta, 0.0, 1.0))
+			look_pitch = lerpf(look_pitch, 0.0, clampf(2.0 * delta, 0.0, 1.0))
+		global_transform.basis = _chase_basis * Basis(Vector3.UP, look_yaw) * Basis(Vector3.RIGHT, look_pitch)
 		var e := global_transform.basis.get_euler()
 		yaw = e.y
 		pitch = e.x

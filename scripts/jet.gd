@@ -1,6 +1,7 @@
 extends "res://scripts/plane.gd"
 ## A fighter jet, parked at the air base south of the city.
-## Same controls as the small plane: Shift / Ctrl move the throttle, W/S pitch,
+## Same controls as the small plane: Shift / Ctrl move the throttle, W/S pitch
+## (W nose down, S nose up), the mouse looks around,
 ## A/D roll, Q/E rudder. Hold the throttle all the way up for the afterburner.
 ## Left click fires the cannon, right click fires missiles.
 ## The turbine takes a few seconds to spool up. It lifts off at about 220 km/h,

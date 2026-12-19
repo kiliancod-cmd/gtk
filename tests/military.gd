@@ -104,9 +104,9 @@ func _ready() -> void:
 		await _wait(0.25)
 		t += 0.25
 	print("[mil] jet rotate speed after %.1fs (%d km/h, %d m of runway) afterburner=%s" % [t, int(jet.speed * 3.6), int(jet.global_position.distance_to(dist0)), jet.afterburner])
-	Input.action_press("forward")
+	Input.action_press("back")
 	await _wait(1.2)
-	Input.action_release("forward")
+	Input.action_release("back")
 	await _wait(5.0)
 	await _shot("m04_jet_flying")
 	print("[mil] jet alt=%d speed=%d km/h wrecked=%s gear shown=%s" % [int(jet.global_position.y), int(jet.speed * 3.6), jet.wrecked, jet.gear[0].visible])
