@@ -24,6 +24,7 @@ func _ready() -> void:
 	await _radio()
 	await _items(p)
 	await _menu()
+	await _tank_lamps(p)
 	print("[r11] DONE")
 	# Last: back to the start menu (this test goes away with the game)
 	var s := GDScript.new()
@@ -236,6 +237,57 @@ func _menu() -> void:
 	pm.close()
 	await _wait(0.2)
 	print("[r11] closed: open=%s paused=%s" % [pm.is_open(), get_tree().paused])
+
+
+## A tank flattens a lamp post it drives into, and a blast knocks posts over.
+func _tank_lamps(p) -> void:
+	Net.my_team = "robber"
+	var tank = null
+	for v in get_tree().get_nodes_in_group("vehicle"):
+		if v.has_method("is_tank"):
+			tank = v
+	var city = Game.city
+	var li := -1
+	for i in city.lamps.size():
+		var lp: Vector3 = city.lamps[i].p
+		if lp.x > 150.0 and lp.x < 330.0 and lp.z > 150.0 and lp.z < 330.0 and absf(fmod(lp.z, 40.0) - 33.4) < 0.3:
+			li = i
+			break
+	if li < 0:
+		li = 100
+	var L: Dictionary = city.lamps[li]
+	Game.clear_heat()
+	for c in get_tree().get_nodes_in_group("cop"):
+		c.queue_free()
+	for v in get_tree().get_nodes_in_group("vehicle"):
+		if v != tank and v.global_position.distance_to(L.p) < 30.0:
+			v.queue_free()
+	tank.global_position = L.p + Vector3(-9.0, 0.3, 0)
+	tank.rotation = Vector3(0, -PI / 2, 0)
+	tank.speed = 0.0
+	await _wait(0.3)
+	p.enter_vehicle(tank)
+	await _wait(0.3)
+	Input.action_press("forward")
+	var t := 0.0
+	while not L.down and t < 8.0:
+		await _wait(0.1)
+		t += 0.1
+	await _wait(1.5)
+	Input.action_release("forward")
+	print("[r11] tank into lamp %d: down=%s after %.1f s, lean %.0f deg, tank %d km/h, front past the post=%s" % [li, L.down, t, rad_to_deg(L.lean), int(tank.speed * 3.6), tank.global_position.x > L.p.x - 1.0])
+	await _look("80_tank_lamp", L.p + Vector3(-6, 5, -9), L.p)
+	p.exit_vehicle()
+	# A blast near two other posts
+	var near: Array = []
+	for i in city.lamps.size():
+		if i != li and not city.lamps[i].down and city.lamps[i].p.distance_to(Vector3(L.p.x + 40.0, 0, L.p.z)) < 12.0:
+			near.append(i)
+	var at: Vector3 = city.lamps[near[0]].p + Vector3(1.5, 1.0, 0)
+	Game.explode(at, 3.4, 0.0, null)
+	await _wait(0.5)
+	var downs: Array = near.map(func(i): return "%d m: %s" % [int(city.lamps[i].p.distance_to(at)), city.lamps[i].down])
+	print("[r11] rocket blast: lamps nearby %s" % [downs])
 
 
 func _tap(action: String) -> void:

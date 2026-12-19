@@ -42,6 +42,10 @@ func _ready() -> void:
 	load_options()
 
 
+func _exit_tree() -> void:
+	load("res://scripts/car_model.gd").clear_protos()
+
+
 func opt(key: String):
 	return options.get(key, OPTION_DEFAULTS[key])
 
@@ -280,6 +284,7 @@ func explode(pos: Vector3, radius: float, dmg: float, src: Node, from_net := fal
 	if not from_net:
 		Net.explode(pos, radius, dmg)
 	if city:
+		city.blast_lamps(pos, radius)
 		var removed: int = city.destroy_sphere(pos, radius)
 		if removed > 0 and src == player and player != null:
 			crime(0.35)

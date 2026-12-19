@@ -53,16 +53,16 @@ func _ready() -> void:
 
 func _interior() -> void:
 	var floor_c := Color(0.85, 0.83, 0.78)
-	Game.box(Vector3(w, 0.04, d), Vector3(0, 0.02, 0), floor_c, self)
+	_box(Vector3(w, 0.04, d), Vector3(0, 0.02, 0), floor_c)
 	# Checkered tiles near the door
 	for i in int(w):
-		Game.box(Vector3(0.5, 0.045, 0.5), Vector3(-w / 2 + i + 0.25, 0.02, -d / 2 + 0.25), Color(0.25, 0.25, 0.28), self)
+		_box(Vector3(0.5, 0.045, 0.5), Vector3(-w / 2 + i + 0.25, 0.02, -d / 2 + 0.25), Color(0.25, 0.25, 0.28))
 	# Counter across the back with the register
 	var cz := d / 2 - 2.0
 	_solid(Vector3(w, 1.1, 0.8), Vector3(0, 0.55, cz), Color(0.55, 0.36, 0.22))
-	Game.box(Vector3(w, 0.06, 0.9), Vector3(0, 1.13, cz), Color(0.85, 0.85, 0.82), self)
-	Game.box(Vector3(0.6, 0.35, 0.45), Vector3(w * 0.25, 1.33, cz), Color(0.15, 0.15, 0.17), self)
-	Game.box(Vector3(0.45, 0.06, 0.3), Vector3(w * 0.25, 1.53, cz - 0.05), Color(0.3, 0.9, 0.5), self, true)
+	_box(Vector3(w, 0.06, 0.9), Vector3(0, 1.13, cz), Color(0.85, 0.85, 0.82))
+	_box(Vector3(0.6, 0.35, 0.45), Vector3(w * 0.25, 1.33, cz), Color(0.15, 0.15, 0.17))
+	_box(Vector3(0.45, 0.06, 0.3), Vector3(w * 0.25, 1.53, cz - 0.05), Color(0.3, 0.9, 0.5), true)
 	# Shelves of products along both side walls
 	var shelf_len := cz - 1.2 - (-d / 2 + 0.6)
 	if shelf_len > 0.8:
@@ -80,7 +80,7 @@ func _interior() -> void:
 				var n := int(shelf_len / 0.4)
 				for k in n:
 					var c: Color = goods[(k + row * 2) % goods.size()]
-					Game.box(Vector3(0.25, 0.3, 0.3), Vector3(x - side * 0.32, 0.55 + row * 0.6, sz - shelf_len / 2 + 0.2 + k * 0.4), c, self)
+					_box(Vector3(0.25, 0.3, 0.3), Vector3(x - side * 0.32, 0.55 + row * 0.6, sz - shelf_len / 2 + 0.2 + k * 0.4), c)
 	var lamp := OmniLight3D.new()
 	lamp.position = Vector3(0, 3.4, 0)
 	lamp.omni_range = maxf(w, d) + 2.0
@@ -90,11 +90,9 @@ func _interior() -> void:
 	lamp.distance_fade_begin = 45.0
 	lamp.distance_fade_length = 10.0
 	add_child(lamp)
-	Game.box(Vector3(1.2, 0.08, 0.3), Vector3(0, 3.9, 0), Color(1, 1, 0.9), self, true)
-	# Bake the fittings into one mesh, only drawn when you're close
-	var m := Model.merge(self, {})
-	m.visibility_range_end = 70.0
-	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_box(Vector3(1.2, 0.08, 0.3), Vector3(0, 3.9, 0), Color(1, 1, 0.9), true)
+	# All the fittings are one mesh, only drawn when you're close
+	_commit()
 
 
 func _solid(size: Vector3, pos: Vector3, c: Color) -> void:
@@ -107,8 +105,68 @@ func _solid(size: Vector3, pos: Vector3, c: Color) -> void:
 	bs.size = size
 	cs.shape = bs
 	sb.add_child(cs)
-	Game.box(size, Vector3.ZERO, c, sb)
 	add_child(sb)
+	_box(size, pos, c)
+
+
+# ---------------------------------------------------------------- one mesh for the fittings
+
+const FACE_N := [Vector3.RIGHT, Vector3.LEFT, Vector3.UP, Vector3.DOWN, Vector3.BACK, Vector3.FORWARD]
+static var _vc_mat: StandardMaterial3D
+var _bv := PackedVector3Array()
+var _bn := PackedVector3Array()
+var _bc := PackedColorArray()
+var _bi := PackedInt32Array()
+
+
+## A box of the shop's fittings: written straight into one mesh (much quicker
+## than a node per box). Glowing ones stay separate to keep their glow.
+func _box(size: Vector3, pos: Vector3, c: Color, glow := false) -> void:
+	if glow:
+		var g := Game.box(size, pos, c, self, true)
+		g.visibility_range_end = 70.0
+		g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		return
+	var h := size * 0.5
+	for n: Vector3 in FACE_N:
+		# Two axes along the face; with v = n x u the corners below run
+		# clockwise seen from outside, which is Godot's front face
+		var u := Vector3(n.y, n.z, n.x)
+		var v := n.cross(u)
+		var o := pos + n * h
+		var uu := u * h
+		var vv := v * h
+		var s := _bv.size()
+		_bv.append_array([o - uu - vv, o - uu + vv, o + uu + vv, o + uu - vv])
+		_bn.append_array([n, n, n, n])
+		_bc.append_array([c, c, c, c])
+		_bi.append_array([s, s + 1, s + 2, s, s + 2, s + 3])
+
+
+func _commit() -> void:
+	if _vc_mat == null:
+		_vc_mat = StandardMaterial3D.new()
+		_vc_mat.vertex_color_use_as_albedo = true
+		_vc_mat.vertex_color_is_srgb = true
+		_vc_mat.roughness = 0.85
+	var a := []
+	a.resize(Mesh.ARRAY_MAX)
+	a[Mesh.ARRAY_VERTEX] = _bv
+	a[Mesh.ARRAY_NORMAL] = _bn
+	a[Mesh.ARRAY_COLOR] = _bc
+	a[Mesh.ARRAY_INDEX] = _bi
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+	am.surface_set_material(0, _vc_mat)
+	var m := MeshInstance3D.new()
+	m.mesh = am
+	m.visibility_range_end = 70.0
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(m)
+	_bv = PackedVector3Array()
+	_bn = PackedVector3Array()
+	_bc = PackedColorArray()
+	_bi = PackedInt32Array()
 
 
 func _on_enter(b: Node) -> void:

@@ -268,6 +268,12 @@ func _collisions(fwd: Vector3) -> void:
 		var col = c.get_collider()
 		if col == null:
 			continue
+		# Lamp posts: a tank just flattens them, even at a crawl
+		var lamp: int = Game.city.lamp_index(col, c.get_collider_shape_index())
+		if lamp >= 0:
+			if absf(speed) > 0.3 and Game.city.hit_lamp(lamp, fwd * signf(speed) * 14.0) and driver == "player":
+				Game.cam_rig.shake(0.08)
+			continue
 		if col.has_method("destroy_sphere") and col.get("index") != null:
 			if absf(speed) > 1.5 and _smash_t <= 0.0:
 				_smash_t = 0.25

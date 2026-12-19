@@ -52,6 +52,10 @@ static var shared_mat: StandardMaterial3D
 # Rebuild time shared by all buildings each frame, so a big blast is spread
 # over a few frames instead of freezing the game
 const FRAME_BUDGET_USEC := 7000
+## While the city is being built: make no meshes yet. The city meshes every
+## building at the end, on all the CPU cores at once (city.gd _mesh_buildings).
+static var defer_mesh := false
+var _pending: Array = []   # chunk mesh arrays worked out on a worker thread
 static var _budget_frame := -1
 static var _budget_used := 0
 
@@ -136,7 +140,8 @@ func setup(size: Vector3i, wall: Color, glass: Color, roof: Color, facade := S_C
 		var cs := CollisionShape3D.new()
 		add_child(cs)
 		shapes.append(cs)
-		_rebuild_chunk(ci)
+		if not defer_mesh:
+			_rebuild_chunk(ci)
 
 
 # ---------------------------------------------------------------- voxel access
@@ -297,7 +302,10 @@ func carve_room(x0: int, x1: int, z0: int, z1: int, h: int, dx0: int, dx1: int, 
 				dirty[c] = true
 	cell_emptied = false   # a room never disconnects anything
 	emptied_cells.clear()
-	_flush()
+	if defer_mesh:
+		dirty.clear()      # every chunk gets meshed once, at the end
+	else:
+		_flush()
 
 
 func _flush() -> void:
@@ -331,6 +339,27 @@ func _process(_delta: float) -> void:
 
 
 func _rebuild_chunk(ci: int) -> void:
+	_apply_chunk(ci, _chunk_arrays(ci))
+
+
+## Worker thread: every chunk's mesh arrays (touches nothing outside this building).
+func prepare_meshes() -> void:
+	_pending.resize(meshes.size())
+	for ci in meshes.size():
+		_pending[ci] = _chunk_arrays(ci)
+
+
+## Main thread: hand the prepared arrays to the meshes and collision shapes.
+func apply_meshes() -> void:
+	for ci in _pending.size():
+		_apply_chunk(ci, _pending[ci])
+	_pending = []
+	dirty.clear()
+
+
+## The mesh (and collision faces) of chunk ci: [verts, normals, colours,
+## indices, faces, full, x0, y0, z0, x1, y1, z1].
+func _chunk_arrays(ci: int) -> Array:
 	var cx := ci % ncx
 	var cz := (ci / ncx) % ncz
 	var cy := ci / (ncx * ncz)
@@ -383,27 +412,38 @@ func _rebuild_chunk(ci: int) -> void:
 			_face_rects(4, sz - 1, x0, x1, y0, y1)
 		if y1 == sy:
 			_face_rects(2, sy - 1, x0, x1, z0, z1)
+	return [_v, _n, _c, _ix, _f, full, x0, y0, z0, x1, y1, z1]
+
+
+func _apply_chunk(ci: int, r: Array) -> void:
 	var mi: MeshInstance3D = meshes[ci]
 	var cs: CollisionShape3D = shapes[ci]
-	if _v.is_empty():
+	var verts: PackedVector3Array = r[0]
+	if verts.is_empty():
 		mi.mesh = null
 		cs.shape = null
 		return
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
-	arr[Mesh.ARRAY_VERTEX] = _v
-	arr[Mesh.ARRAY_NORMAL] = _n
-	arr[Mesh.ARRAY_COLOR] = _c
-	arr[Mesh.ARRAY_INDEX] = _ix
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = r[1]
+	arr[Mesh.ARRAY_COLOR] = r[2]
+	arr[Mesh.ARRAY_INDEX] = r[3]
 	var am := ArrayMesh.new()
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	mi.mesh = am
-	if full:
+	if r[5]:
 		var shape := ConcavePolygonShape3D.new()
-		shape.set_faces(_f)
+		shape.set_faces(r[4])
 		cs.shape = shape
 		cs.position = Vector3.ZERO
 	else:
+		var x0: int = r[6]
+		var y0: int = r[7]
+		var z0: int = r[8]
+		var x1: int = r[9]
+		var y1: int = r[10]
+		var z1: int = r[11]
 		var bs := BoxShape3D.new()
 		bs.size = Vector3(x1 - x0, y1 - y0, z1 - z0) * VS
 		cs.shape = bs

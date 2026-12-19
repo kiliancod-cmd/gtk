@@ -128,7 +128,8 @@ What is shared: every player (dressed for their team, with a name tag and a mark
 - **Destructible city:** every building is made of half-metre voxels. Bullets chip small bites out of them, rockets blast holes, and fast cars smash through walls. Cut right through a building's base and everything above breaks off and falls.
 - **Building physics:** damage the base on one side (most of a floor gone, or the weight above no longer resting over what is left) and the building leans towards the damage and topples over. As it comes down it smashes holes in whatever it hits, flattens anyone underneath, and if it ends up propped on a stump or on the building next door, its weight grinds through that too. Online, the host decides what breaks so everybody sees the same city.
 - **Traffic and pedestrians:** cars keep to their lane, slow down for turns and stop at crosswalks while people are crossing. They queue behind moving cars, and they wait a moment behind a parked or wrecked car, rubble or someone standing in the road, then pull out and drive round it when nothing is coming the other way. People walk the sidewalks and run from gunfire.
-- **Lamp posts** are solid. A bump bends one over and dents the car a little; above about 40 km/h it is knocked flat and the car carries on, slower. Lamp posts never wreck a car.
+- **Lamp posts** are solid. A bump bends one over and dents the car a little; above about 40 km/h it is knocked flat and the car carries on, slower. Lamp posts never wreck a car. A tank flattens any lamp post it drives into, even at a crawl, and explosions (tank shells, rockets, missiles) knock over the posts next to them.
+- **Quick loading:** about 3 seconds from Play to the city on a mid-range laptop (it used to take 14). The start menu loads the game in the background while you pick a team; the buildings are meshed on all CPU cores at once; each kind of car is built once and copied after that; and shop interiors are written straight into one mesh each.
 - **Dismemberment:** a bullet can take off the head, arm or leg it hits; explosions and fast cars tear several parts off. Parts tumble away with a spray of blood, and bodies leave a spreading pool. Shooting a body keeps pulling it apart.
 - **Crime:** carjack drivers (F next to a car), mug people (E with a gun out), and hold up shops: walk inside, point your gun at the clerk behind the counter and keep it there. They put their hands up and throw bundles of cash at you. Look away for too long and they duck behind the counter. About half the time the clerk hits the alarm, which brings more heat. Shops pay more than people; the jewelry store and the bank pay the most.
 - **Cars:** sedans, hatchbacks, SUVs, pickups, police cars, and two kinds of sports car (a wedge-shaped supercar with a rear wing and a long-hood muscle car). One is parked next to you at the start, a few more around town, and some drive in traffic. Wheels spin and steer, bodies lean in corners and dip under braking, brake and reverse lights come on.
@@ -173,10 +174,12 @@ scripts/net.gd        online play: hosting, joining, keeping players in sync
 scripts/remote_player.gd  other players as seen on your screen
 scripts/menu.gd       start menu (menu.tscn is the first scene)
 tests/smoke.tscn      automated test that plays through the main features
-tests/round11.tscn    moving cars can't be hijacked, locked hideout doors, parked cars, Rusty's Auto, the siren, "real player" radio calls, the item bar, the Esc menu and its settings
+tests/round11.tscn    tanks and blasts knocking lamp posts over, moving cars can't be hijacked, locked hideout doors, parked cars, Rusty's Auto, the siren, "real player" radio calls, the item bar, the Esc menu and its settings
 tests/story.tscn      a convict's career (add  -- cop  for a cop's shift: radio call, arrest, the drive to the station, booking, interrogation, busting a dealer, the AR-15)
 tests/life.tscn       lock picking, a cop who sees it, the soldiers, the airfield fence, the estate agent, a hideout and its stash, a street dealer, the plane shop, the hangar, plane controls, the big map and key list, sitting and lying down, police plate checks
 tests/perf.tscn       timing check: load time and the cost of explosions and collapses
+tests/load_prof.tscn  where the loading time goes, step by step
+tests/load_prof2.tscn the time from pressing Play in the start menu to the first picture
 tests/military.tscn   building toppling, fighter jet and tank check
 tests/teams.tscn      both teams' guns and rules, solo
 tests/traffic.tscn    traffic giving way at crosswalks, passing obstacles, lamp posts

@@ -94,6 +94,7 @@ var _seat_grid := {}               # the same seats, by 16 m square
 func generate(seed_value: int) -> void:
 	rng.seed = seed_value
 	properties.resize(PROPERTIES.size())
+	VB.defer_mesh = true
 	_ground()
 	for bx in NB:
 		for bz in NB:
@@ -109,6 +110,7 @@ func generate(seed_value: int) -> void:
 	_chop_shop()
 	_jail()
 	_dealer_posts()
+	_mesh_buildings()
 	_landmarks()
 	_build_decor()
 
@@ -446,6 +448,16 @@ func _block(bx: int, bz: int) -> void:
 			_shop(b, Vector2i(int(b.size_m.x), int(b.size_m.z)))
 		elif district == "residential":
 			_front_door(b, north)
+
+
+## Every building's mesh at once: worked out on all the CPU cores (each
+## building on its own), then handed to the renderer and physics here.
+func _mesh_buildings() -> void:
+	var task := WorkerThreadPool.add_group_task(func(i: int): buildings[i].prepare_meshes(), buildings.size(), -1, true, "mesh buildings")
+	WorkerThreadPool.wait_for_group_task_completion(task)
+	for b in buildings:
+		b.apply_meshes()
+	VB.defer_mesh = false
 
 
 func _new_building(pos: Vector3, size: Vector3i, wall: Color, glass: Color, roof: Color, facade: int) -> Node3D:
@@ -821,6 +833,25 @@ func hit_lamp(i: int, v: Vector3, send := true) -> bool:
 	if send:
 		Net.lamp(i, hv)
 	return true
+
+
+## An explosion (tank shell, rocket, missile) knocks over every lamp post
+## close by, flung away from the blast. Every computer runs its own copy of
+## the explosion, so nothing is sent.
+func blast_lamps(pos: Vector3, radius: float) -> void:
+	var reach := radius + 1.5
+	for i in lamps.size():
+		var L: Dictionary = lamps[i]
+		if L.down:
+			continue
+		var p: Vector3 = L.p
+		var d := Vector2(p.x - pos.x, p.z - pos.z)
+		if d.length() < reach and pos.y < p.y + 7.0 and pos.y > p.y - 2.0:
+			var away := Vector3(d.x, 0, d.y)
+			if away.length() < 0.1:
+				away = Vector3.RIGHT
+			L.last = -10.0
+			hit_lamp(i, away.normalized() * 16.0, false)
 
 
 func _process(delta: float) -> void:

@@ -153,7 +153,79 @@ static func _plates(body: Node3D, front_z: float, back_z: float, fy: float, by: 
 # ---------------------------------------------------------------- whole cars
 
 ## Returns {body, wheels, head, tail, reverse, beacons, painted, wheel_r, wheelbase, exhaust}
+## The first car of each kind is built part by part (slow: dozens of parts
+## baked into a few meshes); every later one is a copy of it, with its own
+## paint. Muscle cars also keep apart by stripe colour (it depends on the paint).
+static var _protos := {}
+
+
 static func build(car: Node3D, sports: bool, police: bool, style: int, paint: Color) -> Dictionary:
+	var key := "%s_%s_%d_%s" % [sports, police, style, paint.get_luminance() > 0.55 if sports and style == 1 else false]
+	var proto: Dictionary = _protos.get(key, {})
+	if not proto.is_empty() and is_instance_valid(proto.holder):
+		return _copy(car, proto, paint)
+	var before := car.get_child_count()
+	var out := _build_new(car, sports, police, style, paint)
+	# Keep a copy of everything that was added to the car, and where each part is
+	var holder := Node3D.new()
+	for i in range(before, car.get_child_count()):
+		holder.add_child(car.get_child(i).duplicate())
+	var refs := {}
+	for k in ["head", "tail", "reverse", "beacons"]:
+		refs[k] = out[k].map(func(n): return _index_path(car, n, before))
+	refs.body = _index_path(car, out.body, before)
+	refs.merged = _index_path(car, out.merged, before)
+	refs.wheels = out.wheels.map(func(w): return [_index_path(car, w.pivot, before), _index_path(car, w.spin, before), w.front])
+	var paint_i := -1
+	var pm := paint_mat(paint)
+	for i in out.merged.mesh.get_surface_count():
+		if out.merged.mesh.surface_get_material(i) == pm:
+			paint_i = i
+	_protos[key] = {"holder": holder, "refs": refs, "paint": paint, "paint_i": paint_i, "wheel_r": out.wheel_r,
+		"wheelbase": out.wheelbase, "exhaust": out.exhaust.duplicate()}
+	return out
+
+
+## When the game quits: free the kept copies.
+static func clear_protos() -> void:
+	for k in _protos:
+		if is_instance_valid(_protos[k].holder):
+			_protos[k].holder.free()
+	_protos.clear()
+
+
+## Child indices from the car down to n (the first one counted from 'first').
+static func _index_path(car: Node, n: Node, first: int) -> Array:
+	var path: Array = []
+	while n != car:
+		path.push_front(n.get_index())
+		n = n.get_parent()
+	path[0] -= first
+	return path
+
+
+static func _copy(car: Node3D, proto: Dictionary, paint: Color) -> Dictionary:
+	var first := car.get_child_count()
+	for c in proto.holder.get_children():
+		car.add_child(c.duplicate())
+	var find := func(path: Array) -> Node:
+		var n: Node = car.get_child(first + path[0])
+		for k in range(1, path.size()):
+			n = n.get_child(path[k])
+		return n
+	var refs: Dictionary = proto.refs
+	var out := {"painted": [], "wheel_r": proto.wheel_r, "wheelbase": proto.wheelbase, "exhaust": proto.exhaust.duplicate()}
+	for k in ["head", "tail", "reverse", "beacons"]:
+		out[k] = refs[k].map(func(p): return find.call(p))
+	out.body = find.call(refs.body)
+	out.merged = find.call(refs.merged)
+	out.wheels = refs.wheels.map(func(w): return {"pivot": find.call(w[0]), "spin": find.call(w[1]), "front": w[2]})
+	if proto.paint_i >= 0 and paint != proto.paint:
+		out.merged.set_surface_override_material(proto.paint_i, paint_mat(paint))
+	return out
+
+
+static func _build_new(car: Node3D, sports: bool, police: bool, style: int, paint: Color) -> Dictionary:
 	var out := {"wheels": [], "head": [], "tail": [], "reverse": [], "beacons": [], "painted": [], "exhaust": []}
 	var body := Node3D.new()
 	car.add_child(body)

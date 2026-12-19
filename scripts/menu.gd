@@ -16,7 +16,13 @@ var buttons: Array[Button] = []
 var _waiting := 0.0
 
 
+const GAME_SCENE := "res://main.tscn"
+
+
 func _ready() -> void:
+	# Start loading the game (all its scripts) right away, in the background,
+	# so pressing Play only has to build the city
+	ResourceLoader.load_threaded_request(GAME_SCENE, "", true)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	Net.status.connect(_on_status)
 	Net.joined.connect(_on_joined)
@@ -206,7 +212,11 @@ func _play() -> void:
 	status_l.text = "Building the city ..."
 	await get_tree().process_frame
 	await get_tree().process_frame
-	get_tree().change_scene_to_file("res://main.tscn")
+	var scene = ResourceLoader.load_threaded_get(GAME_SCENE)
+	if scene is PackedScene:
+		get_tree().change_scene_to_packed(scene)
+	else:
+		get_tree().change_scene_to_file(GAME_SCENE)
 
 
 func _load_settings() -> void:
