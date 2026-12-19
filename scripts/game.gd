@@ -14,6 +14,8 @@ const Rocket = preload("res://scripts/rocket.gd")
 const Pickup = preload("res://scripts/pickup.gd")
 
 var money := 0
+var armour := 0.0             # body armour soaks up damage before health
+var lockpick := false         # quicker, quieter burglaries
 var heat := 0.0
 var last_crime := -100.0
 var player: Node3D
@@ -21,6 +23,7 @@ var cam_rig: Node3D
 var city: Node3D
 var world: Node3D
 var hud: CanvasLayer
+var story: Node               # the convicts-and-cops rules (story.gd)
 var debris_count := 0
 var _mats := {}
 
@@ -34,7 +37,8 @@ func _setup_input() -> void:
 		"forward": [KEY_W], "back": [KEY_S], "left": [KEY_A], "right": [KEY_D],
 		"jump": [KEY_SPACE], "handbrake": [KEY_SPACE], "sprint": [KEY_SHIFT],
 		"interact": [KEY_E], "vehicle": [KEY_F],
-		"w1": [KEY_1], "w2": [KEY_2], "w3": [KEY_3],
+		"w1": [KEY_1], "w2": [KEY_2], "w3": [KEY_3], "w4": [KEY_4], "w5": [KEY_5],
+		"surrender": [KEY_X], "start_game": [KEY_ENTER, KEY_KP_ENTER],
 		"pitch_up": [KEY_UP], "pitch_down": [KEY_DOWN],
 		"throttle_up": [KEY_SHIFT], "throttle_down": [KEY_CTRL],
 		"yaw_left": [KEY_Q], "yaw_right": [KEY_E], "help": [KEY_H],
@@ -64,7 +68,9 @@ func stars() -> int:
 	return clampi(int(floor(heat)), 0, 5)
 
 
-func crime(amount: float, what := "") -> void:
+## A crime by the local player. Serious ones (and any with a radio call) go
+## out to the police: every cop player gets a dispatch call with the place.
+func crime(amount: float, what := "", call := "", at = null) -> void:
 	if Net.my_team == "cop":
 		return   # the police don't put out a warrant on their own officers
 	var before := stars()
@@ -74,6 +80,10 @@ func crime(amount: float, what := "") -> void:
 		say(what)
 	if stars() > before:
 		say("Wanted level %d" % stars())
+	if call == "" and amount >= 0.5:
+		call = what
+	if call != "" and story and player:
+		story.report(call, at if at is Vector3 else player_body().global_position)
 
 
 func clear_heat() -> void:

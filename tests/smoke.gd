@@ -16,9 +16,12 @@ func _ready() -> void:
 	await _shot("01_start")
 	print("[test] buildings=", Game.city.buildings.size(), " npcs=", get_tree().get_nodes_in_group("npc").size(), " vehicles=", get_tree().get_nodes_in_group("vehicle").size())
 
+	# Convicts start with their fists: give them the three robber guns
+	for id in ["glock", "sawnoff", "rocket"]:
+		p.add_weapon(id, 40)
 	# Shoot at a building with each weapon
 	Game.cam_rig.pitch = -0.05
-	for wi in 3:
+	for wi in range(1, 4):
 		p.wi = wi
 		for i in 4:
 			p.cooldown = 0

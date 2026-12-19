@@ -1,7 +1,9 @@
 extends CharacterBody3D
-## The player on foot: moving, shooting, robbing, getting in and out of vehicles.
-## Robbers carry a Glock, a sawed-off and a rocket launcher; cops a Glock, a
-## pump shotgun and an AR-15 (see weapons.gd). Cops don't rob anyone.
+## The player on foot: moving, fighting, robbing, getting in and out of vehicles.
+## Convicts start with their fists and buy guns at Cubeburg Arms; cops carry
+## a Glock, a pump shotgun and an AR-15 (see weapons.gd). Cops don't rob anyone.
+## A robber can give up (X, hands up). Handcuffed, they are walked along by
+## the cop, ride in the back of the car and are booked at the station.
 
 const Humanoid = preload("res://scripts/humanoid.gd")
 const Weapons = preload("res://scripts/weapons.gd")
@@ -23,6 +25,13 @@ var busted_loss := 0
 var _busted := false
 var reloading := 0.0
 var weapons: Array = []
+var hands_up := false
+var cuffed := false
+var cuffed_by := 0            # peer id of the cop who cuffed us
+var seat: Node3D = null       # the car we ride in the back of, in cuffs
+var _police_hit_t := -100.0   # when the AI police last hurt us
+var _loose_t := 0.0           # how long our cop has been gone
+var _stuck_t := 0.0           # walking in cuffs but not getting anywhere
 
 
 func _ready() -> void:
@@ -38,7 +47,22 @@ func _ready() -> void:
 	shape.shape = cap
 	shape.position.y = 0.9
 	add_child(shape)
+	_dress()
+	chute = Node3D.new()
+	add_child(chute)
+	Game.box(Vector3(3.2, 0.3, 2.2), Vector3(0, 4.2, 0), Color(0.95, 0.4, 0.15), chute)
+	Game.box(Vector3(0.04, 2.3, 0.04), Vector3(-1.4, 3.0, 0), Color(0.9, 0.9, 0.9), chute)
+	Game.box(Vector3(0.04, 2.3, 0.04), Vector3(1.4, 3.0, 0), Color(0.9, 0.9, 0.9), chute)
+	chute.visible = false
+
+
+## Team clothes and the team's weapons.
+func _dress() -> void:
 	weapons = Weapons.loadout(Net.my_team)
+	wi = 0
+	reloading = 0.0
+	if model:
+		model.queue_free()
 	model = Humanoid.new()
 	add_child(model)
 	var shirt: Color = Net.SLOT_COLORS[Net.my_slot] if Net.active else Color(0.92, 0.32, 0.22)
@@ -46,12 +70,11 @@ func _ready() -> void:
 	model.set_weapon(weapons[0].id)
 	model.set_gun(true)
 	model.step.connect(_on_step)
-	chute = Node3D.new()
-	add_child(chute)
-	Game.box(Vector3(3.2, 0.3, 2.2), Vector3(0, 4.2, 0), Color(0.95, 0.4, 0.15), chute)
-	Game.box(Vector3(0.04, 2.3, 0.04), Vector3(-1.4, 3.0, 0), Color(0.9, 0.9, 0.9), chute)
-	Game.box(Vector3(0.04, 2.3, 0.04), Vector3(1.4, 3.0, 0), Color(0.9, 0.9, 0.9), chute)
-	chute.visible = false
+
+
+## Switched teams in the waiting room.
+func change_team() -> void:
+	_dress()
 
 
 func _on_step() -> void:
@@ -67,6 +90,12 @@ func weapon() -> Dictionary:
 func _physics_process(delta: float) -> void:
 	if dead:
 		return
+	if seat:
+		if not is_instance_valid(seat) or seat.wrecked:
+			set_seat(null)
+		else:
+			global_position = seat.global_position + Vector3.UP * 0.5
+			return
 	if vehicle:
 		if not is_instance_valid(vehicle):
 			vehicle = null
@@ -90,6 +119,16 @@ func _physics_process(delta: float) -> void:
 	var input := Input.get_vector("left", "right", "forward", "back")
 	var dir := Vector3(input.x, 0, input.y).rotated(Vector3.UP, yaw)
 	var spd := 9.0 if Input.is_action_pressed("sprint") else 5.0
+	var lobby: bool = Net.active and Net.phase == "lobby"
+	if hands_up:
+		dir = Vector3.ZERO
+	if cuffed:
+		# Walked along by the cop
+		dir = _escort(delta)
+		spd = clampf(dir.length(), 0.0, 7.0)
+		dir = dir.normalized()
+		if not cuffed:
+			return
 	var accel := 12.0 if is_on_floor() else 3.0
 	velocity.x = move_toward(velocity.x, dir.x * spd, accel * spd * delta)
 	velocity.z = move_toward(velocity.z, dir.z * spd, accel * spd * delta)
@@ -109,7 +148,8 @@ func _physics_process(delta: float) -> void:
 		parachute = false
 	chute.visible = parachute
 
-	aiming = Input.is_action_pressed("aim") or Input.is_action_pressed("shoot")
+	var free := not (hands_up or cuffed or lobby)
+	aiming = free and (Input.is_action_pressed("aim") or Input.is_action_pressed("shoot"))
 	if aiming:
 		model.rotation.y = lerp_angle(model.rotation.y, yaw, 0.5)
 	elif dir.length() > 0.1:
@@ -117,9 +157,22 @@ func _physics_process(delta: float) -> void:
 	model.aiming = aiming
 	model.animate(Vector2(velocity.x, velocity.z).length(), delta)
 
-	for i in 3:
+	model.hands_up = hands_up
+	if Net.my_team == "robber" and not cuffed and not lobby and Input.is_action_just_pressed("surrender"):
+		hands_up = not hands_up
+		if hands_up:
+			Game.say("Hands up. A cop can cuff you now (X puts them down)")
+	var shop: bool = Game.story != null and Game.story.in_gun_shop()
+	for i in 5:
 		if Input.is_action_just_pressed("w%d" % (i + 1)):
-			_select(i)
+			if shop:
+				Game.story.shop_key(i)
+			elif free:
+				_select(i)
+	if global_position.y < -30.0:
+		take_damage(999.0, null, global_position)
+	if not free:
+		return
 	var w := weapon()
 	var want_shot: bool = Input.is_action_pressed("shoot") if w.auto else Input.is_action_just_pressed("shoot")
 	if want_shot and cooldown <= 0.0 and reloading <= 0.0 and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -128,12 +181,10 @@ func _physics_process(delta: float) -> void:
 		_interact()
 	if Input.is_action_just_pressed("vehicle"):
 		_try_enter()
-	if global_position.y < -30.0:
-		take_damage(999.0, null, global_position)
 
 
 func _input(e: InputEvent) -> void:
-	if e is InputEventMouseButton and e.pressed and vehicle == null:
+	if e is InputEventMouseButton and e.pressed and vehicle == null and not cuffed and not hands_up:
 		if e.button_index == MOUSE_BUTTON_WHEEL_UP:
 			_select((wi + weapons.size() - 1) % weapons.size())
 		elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
@@ -141,7 +192,7 @@ func _input(e: InputEvent) -> void:
 
 
 func _select(i: int) -> void:
-	if i == wi:
+	if i == wi or i >= weapons.size():
 		return
 	wi = i
 	reloading = 0.0
@@ -152,7 +203,24 @@ func _select(i: int) -> void:
 	cooldown = maxf(cooldown, 0.25)
 
 
+## A gun from the shop (or more rounds for one we have).
+func add_weapon(id: String, ammo: int) -> void:
+	for k in weapons.size():
+		if weapons[k].id == id:
+			weapons[k].ammo += ammo
+			return
+	weapons.append(Weapons.make(id, ammo))
+	weapons.sort_custom(func(a, b): return Weapons.ALL.find(a.id) < Weapons.ALL.find(b.id))
+	for k in weapons.size():
+		if weapons[k].id == id:
+			wi = -1
+			_select(k)
+
+
 func _shoot(w: Dictionary) -> void:
+	if Weapons.is_melee(w):
+		_punch(w)
+		return
 	if w.ammo <= 0:
 		Game.say("Out of ammo")
 		Sfx.play("click", global_position + Vector3.UP, -4.0, 1.0, 3.0)
@@ -200,24 +268,64 @@ func _shoot(w: Dictionary) -> void:
 		Game.crime(0.1)
 	else:
 		Game.last_crime = Game.now()
+	if Game.story:
+		Game.story.report("Shots fired", global_position)
+
+
+## Fists: whoever is right in front of us takes the hit.
+func _punch(w: Dictionary) -> void:
+	cooldown = w.rate
+	model.punch_t = 0.22
+	var yaw: float = Game.cam_rig.yaw
+	model.rotation.y = yaw
+	var fwd := Vector3(0, 0, -1).rotated(Vector3.UP, yaw)
+	var q := PhysicsShapeQueryParameters3D.new()
+	var ball := SphereShape3D.new()
+	ball.radius = 0.6
+	q.shape = ball
+	q.transform = Transform3D(Basis(), global_position + Vector3.UP * 1.2 + fwd * 1.0)
+	q.collision_mask = Game.L_CHAR | Game.L_CORPSE
+	q.exclude = [get_rid()]
+	var target: Node3D = null
+	for h in get_world_3d().direct_space_state.intersect_shape(q, 8):
+		var c = h.collider
+		if c != self and c.has_method("take_damage"):
+			target = c
+			break
+	if target == null:
+		Sfx.play("throw", global_position + Vector3.UP, -10.0, 1.6, 3.0)
+		return
+	target.take_damage(w.dmg, self, target.global_position + Vector3.UP * 1.3)
+	Sfx.play("punch", target.global_position + Vector3.UP, 0.0, randf_range(0.9, 1.1), 5.0)
+	Game.alert(global_position, 10.0)
+	if target.is_in_group("npc") and not target.is_in_group("suspect"):
+		Game.crime(0.12)
 
 
 ## What E / F would do right now, for the on-screen prompt.
 func hint() -> String:
 	if dead:
 		return ""
+	if seat:
+		return "In the back of a police car, on the way to be booked"
+	if cuffed:
+		return "You're in handcuffs"
 	if vehicle:
 		return "F  get out"
-	var t := ""
+	if Net.active and Net.phase == "lobby":
+		return Game.story.lobby_hint() if Game.story else ""
+	if hands_up:
+		return "Hands up: waiting for a cop to cuff you     X  put them down"
+	var t: String = Game.story.hint() if Game.story else ""
 	var s := _store_here()
-	if Net.my_team == "cop":
+	if t != "" or Net.my_team == "cop":
 		pass   # cops don't rob
 	elif s:
 		t = s.hint()
 	elif _npc_in_front():
 		t = "E  rob this person"
 	var v := _nearest_vehicle()
-	if v:
+	if v and not "F " in t:
 		t += ("     " if t != "" else "") + "F  get in"
 	return t
 
@@ -259,6 +367,8 @@ func _nearest_vehicle() -> Node3D:
 
 
 func _interact() -> void:
+	if Game.story and Game.story.interact():
+		return
 	if Net.my_team == "cop":
 		return
 	var n := _npc_in_front()
@@ -267,7 +377,11 @@ func _interact() -> void:
 
 
 func _try_enter() -> void:
+	if Game.story and Game.story.seat_suspects():
+		return
 	var v := _nearest_vehicle()
+	if v and Game.story:
+		Game.story.entering(v)
 	if v and v.enter(self):
 		Net.claim(v)
 		vehicle = v
@@ -313,8 +427,15 @@ func take_damage(amount: float, src: Node, _pos = null) -> void:
 		return
 	if vehicle and src != vehicle:
 		return
-	if blast_shield:
+	if blast_shield or seat:
 		return
+	if src != null and (src.get("is_cop") == true or (src.get("police") == true and src.get("driver") == "police")):
+		_police_hit_t = Game.now()
+	if Game.armour > 0.0:
+		# The vest takes most of it until it is worn through
+		var soak := minf(Game.armour, amount * 0.7)
+		Game.armour -= soak
+		amount -= soak
 	health -= amount
 	regen_wait = 6.0
 	if Game.hud:
@@ -333,14 +454,19 @@ func die() -> void:
 		vehicle = null
 		v.leave()
 		global_position = v.global_position + Vector3.UP
+	seat = null
+	cuffed = false
+	hands_up = false
+	model.cuffed = false
+	model.hands_up = false
 	_show(true)
 	shape.disabled = true
 	parachute = false
 	chute.visible = false
 	var tw := create_tween()
 	tw.tween_property(model, "rotation:x", PI / 2, 0.4)
-	_busted = Net.my_team == "robber" and _killed_by_cop()
-	busted_loss = Net.report_death()
+	_busted = Net.my_team == "robber" and (_killed_by_cop() or Game.now() - _police_hit_t < 6.0)
+	Net.report_death(_busted)
 	Game.hud.big_text("BUSTED" if _busted else "FLATTENED", 3.5)
 	await get_tree().create_timer(4.0).timeout
 	_respawn()
@@ -351,24 +477,156 @@ func _killed_by_cop() -> bool:
 	return Net.active and Game.now() - Net.last_attack_t < 6.0 and Net.team_of(Net.last_attacker) == "cop"
 
 
-## Where this player starts and wakes up: robbers downtown, cops at the
-## other end of town (teammates stand side by side).
+## Where this player starts: convicts outside the prison gate, cops by
+## their cruiser at the station (teammates stand side by side).
 static func spawn_point() -> Vector3:
-	var slot := Net.my_slot if Net.active else 0
-	var corner: Vector2i = Game.city.COP_SPAWN if Net.my_team == "cop" else Game.city.SPAWN
-	return Game.city.corner_pos(corner) + Vector3((slot % Net.TEAM_SIZE) * 1.6, 0.2, 0)
+	var k := (Net.my_slot if Net.active else 0) % Net.TEAM_SIZE
+	if Net.my_team == "cop":
+		var spot: Array = Game.city.cop_spots[k]
+		return spot[0] + Vector3(0, -0.1, -4.6)
+	return Game.city.PRISON_GATE + Vector3(0, 0.2, (k - 1) * 1.8)
+
+
+## In the waiting room: on your team's side of the hall.
+static func lobby_point() -> Vector3:
+	var k := Net.my_slot % Net.TEAM_SIZE
+	return Game.city.LOBBY + Vector3((-11.0 if Net.my_team == "robber" else 11.0) + (k - 1) * 2.0, 0.1, 2.0)
+
+
+## After an ordinary death: robbers wake up at the clinic downtown.
+func _wake_point() -> Vector3:
+	if Net.my_team == "cop":
+		return spawn_point()
+	return Game.city.corner_pos(Game.city.CLINIC) + Vector3(((Net.my_slot if Net.active else 0) % Net.TEAM_SIZE) * 1.6, 0.2, 0)
+
+
+## Arrested or killed by the police: cash, guns, armour, lock pick and
+## vehicles are gone.
+func _lose_everything() -> void:
+	Game.money = 0
+	Game.armour = 0.0
+	Game.lockpick = false
+	Game.clear_heat()
+	weapons = Weapons.loadout(Net.my_team)
+	wi = 0
+	reloading = 0.0
+	model.set_weapon(weapons[0].id)
+	model.set_gun(true)
+	if Game.story:
+		Game.story.forget_vehicles()
+	for c in get_tree().get_nodes_in_group("cop"):
+		c.calm_down()
+
+
+## The cop (player) put the cuffs on us, or took them off.
+func set_cuffed(on: bool, cop := 0) -> void:
+	if dead or on == cuffed:
+		return
+	cuffed = on
+	cuffed_by = cop
+	_loose_t = 0.0
+	hands_up = false
+	model.hands_up = false
+	model.cuffed = on
+	model.set_gun(not on)
+	if on:
+		if vehicle:
+			exit_vehicle()
+		Sfx.play("cuffs", global_position + Vector3.UP, 0.0, 1.0, 5.0)
+		Game.hud.big_text("UNDER ARREST", 2.5)
+		Game.say("You're in handcuffs. The cop will put you in a car and book you at the station.")
+	elif seat:
+		set_seat(null)
+
+
+## In the back of the cop's car (null: out of it).
+func set_seat(v: Node3D) -> void:
+	if v == seat:
+		return
+	var old := seat
+	seat = v
+	_show(v == null)
+	if v:
+		if vehicle:
+			exit_vehicle()
+		Game.cam_rig.follow(v, 7.5, 1.8)
+		Sfx.play("door", v.global_position, -2.0, 1.0, 4.0)
+	else:
+		if is_instance_valid(old):
+			global_position = old.exit_point()
+		velocity = Vector3.ZERO
+		Game.cam_rig.follow(self, 4.5, 1.6)
+
+
+## Walking in cuffs: follow the cop who has us. If they go down or leave us
+## behind, we slip out of the cuffs.
+func _escort(delta: float) -> Vector3:
+	var cop = Net.puppets.get(cuffed_by)
+	var gone: bool = cop == null or not is_instance_valid(cop) or cop.dead
+	var to := Vector3.ZERO
+	if not gone:
+		to = cop.global_position - global_position
+		to.y = 0
+		gone = to.length() > 35.0
+	_loose_t = _loose_t + delta if gone else 0.0
+	if _loose_t > 6.0:
+		set_cuffed(false)
+		Game.say("Nobody's watching you: you slip out of the cuffs!")
+		return Vector3.ZERO
+	if gone or to.length() < 2.2:
+		_stuck_t = 0.0
+		return Vector3.ZERO
+	# Stuck behind something: the cop pulls us round it
+	_stuck_t = _stuck_t + delta if to.length() > 4.0 and Vector2(velocity.x, velocity.z).length() < 1.0 else 0.0
+	if _stuck_t > 0.8:
+		_stuck_t = 0.0
+		global_position = cop.global_position - to.normalized() * 1.6 + Vector3.UP * 0.2
+		return Vector3.ZERO
+	return to.normalized() * clampf(to.length() * 1.5, 2.0, 7.0)
+
+
+## The cop drove us into the booking bay (or an AI officer cuffed us).
+func booked() -> void:
+	if vehicle:
+		exit_vehicle()
+	seat = null
+	cuffed = false
+	hands_up = false
+	model.cuffed = false
+	model.hands_up = false
+	_show(true)
+	_lose_everything()
+	health = 100.0
+	global_position = spawn_point()
+	velocity = Vector3.ZERO
+	Game.cam_rig.follow(self, 4.5, 1.6)
+	Game.cam_rig.yaw = -PI / 2
+	Game.hud.big_text("BOOKED", 3.0)
+	Game.say("Booked. They took your cash, your guns and your wheels. A few weeks later the gate opens again.")
+
+
+## Hands up in front of an AI officer.
+func ai_arrest() -> void:
+	if dead or not hands_up:
+		return
+	Sfx.play("cuffs", global_position + Vector3.UP, 0.0, 1.0, 5.0)
+	if Net.active:
+		Net.say_all("The police arrested %s" % Net.my_name)
+	booked()
 
 
 func _respawn() -> void:
 	var busted := _busted
-	var lost := busted_loss if busted else int(Game.money * 0.1)
-	busted_loss = 0
+	var lost := 0 if busted else int(Game.money * 0.1)
 	_busted = false
-	Game.money -= lost
-	Game.clear_heat()
-	for c in get_tree().get_nodes_in_group("cop"):
-		c.calm_down()
-	global_position = spawn_point()
+	if busted:
+		_lose_everything()
+	else:
+		Game.money -= lost
+		Game.clear_heat()
+		for c in get_tree().get_nodes_in_group("cop"):
+			c.calm_down()
+	global_position = spawn_point() if busted else _wake_point()
 	velocity = Vector3.ZERO
 	model.rotation = Vector3.ZERO
 	health = 100.0
@@ -377,9 +635,11 @@ func _respawn() -> void:
 	Game.cam_rig.follow(self, 4.5, 1.6)
 	reloading = 0.0
 	for w in weapons:
-		w.ammo = maxi(w.ammo, w.refill)
+		if Net.my_team == "cop":
+			w.ammo = maxi(w.ammo, w.refill)   # the department restocks its officers
 		w.loaded = mini(w.clip, w.ammo)
 	if busted:
-		Game.say("Busted! The cops took $%d" % lost)
+		Game.say("Busted! The police took everything you had. Back out at the prison gate with nothing.")
+		Game.cam_rig.yaw = -PI / 2
 	else:
 		Game.say("Patched up at the clinic. Medical bill: $%d" % lost)

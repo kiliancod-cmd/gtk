@@ -30,6 +30,9 @@ var t := 0.0
 signal step
 
 var hands_up := false
+var cuffed := false           # hands cuffed behind the back
+var punch_t := 0.0            # > 0 while throwing a punch
+var _gun_on := false
 var _last_sin := 0.0
 var aiming := false
 
@@ -106,7 +109,8 @@ func _limb(pivot: Vector3, size: Vector3, c: Color, end_c: Color) -> Node3D:
 func set_gun(on: bool) -> void:
 	if on and gun_id == "":
 		set_weapon("glock")
-	gun.visible = on
+	_gun_on = on
+	gun.visible = on and gun_id != "fists"
 
 
 ## Hold this gun (see weapons.gd).
@@ -116,6 +120,13 @@ func set_weapon(id: String) -> void:
 	gun_id = id
 	if gun_model:
 		gun_model.queue_free()
+		gun_model = null
+	if id == "fists":
+		# Bare hands: nothing to hold
+		two_hand = false
+		gun.visible = false
+		return
+	gun.visible = _gun_on
 	gun_model = Weapons.model(id)
 	gun_model.visibility_range_end = 60.0
 	gun_model.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -136,6 +147,15 @@ func animate(speed: float, delta: float) -> void:
 	if hands_up:
 		arm_l.rotation = arm_l.rotation.lerp(Vector3(PI * 0.95, 0, 0.2), 0.2)
 		arm_r.rotation = arm_r.rotation.lerp(Vector3(PI * 0.95, 0, -0.2), 0.2)
+		return
+	if cuffed:
+		arm_l.rotation = arm_l.rotation.lerp(Vector3(-0.45, 0, -0.3), 0.2)
+		arm_r.rotation = arm_r.rotation.lerp(Vector3(-0.45, 0, 0.3), 0.2)
+		return
+	if punch_t > 0.0:
+		punch_t -= delta
+		arm_r.rotation = arm_r.rotation.lerp(Vector3(PI / 2, 0, 0.15), 0.6)
+		arm_l.rotation = Vector3(-s * 0.8, 0, 0)
 		return
 	if aiming and two_hand and gun.visible:
 		# Support hand reaches across to the front of a long gun

@@ -3,6 +3,10 @@ extends Node3D
 ## offices around them, houses on the edges and warehouses in the south-east,
 ## plus parks, plazas, street furniture, an airfield to the east and a
 ## military air base to the south (fighter jets and tanks).
+## The story places: Cubeburg State Prison west of town (convicts walk out of
+## its gate), the police station, two gun shops, a car dealer, houses with
+## front doors to break into, and the waiting room where online players
+## gather before the host starts (a closed hall far off the map).
 ## The same seed gives the same city on every computer (needed online).
 
 const VB = preload("res://scripts/voxel_building.gd")
@@ -13,8 +17,15 @@ const NB := 12           # blocks per side
 const CITY := B * NB     # 480 m
 const ROAD_HALF := 6.0
 const LANE := 3.0
-const SPAWN := Vector2i(11, 11)   # sidewalk corner where robbers start
-const COP_SPAWN := Vector2i(2, 2) # ... and where the cops start, across town
+const WEST := -200.0                        # the world's west edge (the prison is out there)
+const PRISON := Vector3(-125.0, 0, 240.0)    # centre of the prison yard
+const PRISON_GATE := Vector3(-72.0, 0, 240.0)   # convicts walk out of the gate here
+const STATION_BLOCK := Vector2i(2, 1)        # the police station fills this block
+const DEALER_BLOCK := Vector2i(3, 8)         # Cubeburg Motors
+const GUN_BLOCKS := [Vector2i(1, 6), Vector2i(8, 8)]   # Cubeburg Arms (one near the prison road)
+const CLINIC := Vector2i(12, 12)             # sidewalk corner where the clinic patches you up
+const LOBBY := Vector3(-460.0, 0, 60.0)      # the waiting room
+const AVENUES := ["Harbor", "Elm", "Oak", "Pine", "Maple", "Cedar", "Center", "Birch", "Willow", "Ash", "Spruce", "Walnut", "Bay"]
 const BASE_Z := CITY + 50.0       # the air base runs from here to BASE_Z + BASE_D
 const BASE_D := 230.0
 const GATE_X := 240.0             # where the road from the city enters the base
@@ -49,6 +60,11 @@ var lamps: Array = []         # street lamps: base, collider and the boxes they 
 var _lamp_body: StaticBody3D
 var _lamp_shape: BoxShape3D
 var _lamp_anim: Array = []    # lamps still swaying after a knock
+var houses: Array = []        # {door, out, b}: front doors you can break in through
+var cop_spots: Array = []     # [position, yaw] of the cruisers at the station
+var dealer_spots: Array = []  # [position, yaw, sports, style, price] of the cars for sale
+var booking := Rect2()        # the station's booking bay (x, z)
+var station_door := Vector3.ZERO
 
 
 func generate(seed_value: int) -> void:
@@ -61,6 +77,8 @@ func generate(seed_value: int) -> void:
 	_intersections()
 	_airfield()
 	_airbase()
+	_prison()
+	_lobby()
 	_build_decor()
 
 
@@ -180,10 +198,11 @@ func _build_decor() -> void:
 
 
 func _ground() -> void:
-	var w := CITY + 250.0
+	var x1 := CITY + 200.0
+	var w := x1 - WEST
 	var z1 := BASE_Z + BASE_D
 	var d := z1 + 50.0
-	var cx := (CITY + 150.0) * 0.5
+	var cx := (WEST + x1) * 0.5
 	var cz := (z1 - 50.0) * 0.5
 	# One big asphalt slab under everything (city, airfield and air base)
 	_solid(Vector3(w, 1, d), Vector3(cx, -0.5, cz), Color(0.2, 0.2, 0.22))
@@ -191,13 +210,15 @@ func _ground() -> void:
 	var c := Color(0.6, 0.6, 0.58)
 	_solid(Vector3(w, 2, 1), Vector3(cx, 1, -50), c)
 	_solid(Vector3(w, 2, 1), Vector3(cx, 1, z1), c)
-	_solid(Vector3(1, 2, d), Vector3(-50, 1, cz), c)
-	_solid(Vector3(1, 2, d), Vector3(CITY + 200, 1, cz), c)
+	_solid(Vector3(1, 2, d), Vector3(WEST, 1, cz), c)
+	_solid(Vector3(1, 2, d), Vector3(x1, 1, cz), c)
 	# Grass outside the road grid
 	var g := Color(0.33, 0.55, 0.3)
 	_deco(Vector3(CITY + 56, 0.02, 44), Vector3(CITY * 0.5 - 22, 0.01, -28), g)
 	_deco(Vector3(CITY + 56, 0.02, 44), Vector3(CITY * 0.5 - 22, 0.01, CITY + 28), g)
 	_deco(Vector3(44, 0.02, CITY - 12), Vector3(-28, 0.01, CITY * 0.5), g)
+	# ... and all the open country out west, where the prison stands
+	_deco(Vector3(-50.0 - WEST, 0.02, d), Vector3((WEST - 50.0) * 0.5, 0.01, cz), Color(0.4, 0.55, 0.3))
 
 
 ## Military air base south of the city: a fence with a guarded gate, hangars,
@@ -221,6 +242,8 @@ func _airbase() -> void:
 		while px < seg[1]:
 			_deco(Vector3(0.18, 3.0, 0.18), Vector3(px, 1.5, BASE_Z + 0.2), Color(0.3, 0.32, 0.3))
 			px += 6.0
+	# The west side used to be the edge of the world: fence it off too
+	_solid(Vector3(0.3, 2.6, BASE_D), Vector3(x0, 1.3, BASE_Z + BASE_D * 0.5), fence)
 	# Road from the city's southern street to the gate, and through it
 	_deco(Vector3(12, 0.03, BASE_Z - CITY + 20.0), Vector3(GATE_X, 0.025, (CITY + BASE_Z + 20.0) * 0.5 + 3.0), Color(0.2, 0.2, 0.22))
 	for s in [-1.0, 1.0]:
@@ -321,8 +344,15 @@ func _block(bx: int, bz: int) -> void:
 	var w := B - ROAD_HALF * 2.0   # 28
 	var center := Vector3(x0 + w * 0.5, 0, z0 + w * 0.5)
 	var district := _district(bx, bz)
-	var keep := bx == NB / 2 and bz == NB / 2
+	var gun_shop := Vector2i(bx, bz) in GUN_BLOCKS
+	var keep := (bx == NB / 2 and bz == NB / 2) or gun_shop
 	_deco(Vector3(w, 0.05, w), center + Vector3(0, 0.025, 0), Color(0.62, 0.62, 0.6))
+	if Vector2i(bx, bz) == STATION_BLOCK:
+		_station(x0, z0, w)
+		return
+	if Vector2i(bx, bz) == DEALER_BLOCK:
+		_dealer(x0, z0, w)
+		return
 	_street_furniture(x0, z0, w, district)
 	var r := rng.randf()
 	if not keep and district != "industrial" and r < 0.08:
@@ -364,10 +394,16 @@ func _block(bx: int, bz: int) -> void:
 	var shop_done := district == "industrial"
 	for lot in lots:
 		var b := _lot_building(lot, district, dist)
+		var north: bool = lot.position.y == lz
 		# Buildings on the north edge of the block can hold a shop facing the street
-		if not shop_done and lot.position.y == lz and b.size_m.y >= 6 and rng.randf() < 0.5:
+		if gun_shop and north and not shop_done:
+			shop_done = true
+			_shop(b, Vector2i(int(b.size_m.x), int(b.size_m.z)), true)
+		elif not shop_done and north and b.size_m.y >= 6 and rng.randf() < 0.5:
 			shop_done = true
 			_shop(b, Vector2i(int(b.size_m.x), int(b.size_m.z)))
+		elif district == "residential":
+			_front_door(b, north)
 
 
 func _new_building(pos: Vector3, size: Vector3i, wall: Color, glass: Color, roof: Color, facade: int) -> Node3D:
@@ -493,9 +529,10 @@ func _stepped_roof(b: Node3D, roof: Color) -> void:
 		i += 1
 
 
-func _shop(b: Node3D, sxz: Vector2i) -> void:
-	var info: Array = SHOPS[_shop_i % SHOPS.size()]
-	_shop_i += 1
+func _shop(b: Node3D, sxz: Vector2i, guns := false) -> void:
+	var info: Array = ["Cubeburg Arms", Vector2i.ZERO] if guns else SHOPS[_shop_i % SHOPS.size()]
+	if not guns:
+		_shop_i += 1
 	var mid := sxz.x / 2.0
 	# Everything below is in half-metre voxels
 	var vx := sxz.x * 2
@@ -517,11 +554,14 @@ func _shop(b: Node3D, sxz: Vector2i) -> void:
 	lbl.position = b.position + Vector3(mid, 4.8, -0.08)
 	lbl.rotation.y = PI
 	add_child(lbl)
-	var awning: Color = [Color(0.75, 0.15, 0.2), Color(0.15, 0.45, 0.3), Color(0.15, 0.3, 0.6), Color(0.85, 0.55, 0.1)][_shop_i % 4]
+	var awning: Color = Color(0.12, 0.12, 0.13) if guns else [Color(0.75, 0.15, 0.2), Color(0.15, 0.45, 0.3), Color(0.15, 0.3, 0.6), Color(0.85, 0.55, 0.1)][_shop_i % 4]
+	if guns:
+		lbl.modulate = Color(1, 0.55, 0.3)
 	_deco(Vector3(7, 0.3, 1.4), b.position + Vector3(mid, 4.0, -0.7), awning)
 	var s := Store.new()
 	s.store_name = info[0]
 	s.payout = info[1]
+	s.guns = guns
 	s.w = (rx1 - rx0 + 1) * 0.5
 	s.d = rz1 * 0.5
 	s.position = b.position + Vector3((rx0 + rx1 + 1) * 0.25, 0, (1 + rz1 + 1) * 0.25)
@@ -821,3 +861,227 @@ func _airfield() -> void:
 		[Vector3(ax + 17, 0, 110), PI],
 		[Vector3(ax + 17, 0, 190), PI],
 	]
+
+
+# ---------------------------------------------------------------- story places
+
+## A front door on the street side of a house: robbers can break in here.
+func _front_door(b: Node3D, north: bool) -> void:
+	var z: float = b.position.z - 0.07 if north else b.position.z + b.size_m.z + 0.07
+	var door := Vector3(b.position.x + b.size_m.x * 0.5, 0, z)
+	_deco(Vector3(1.2, 2.2, 0.1), door + Vector3(0, 1.1, 0), Color(0.42, 0.26, 0.15))
+	_deco(Vector3(1.5, 0.12, 0.2), door + Vector3(0, 2.25, 0), Color(0.9, 0.88, 0.82))
+	_deco(Vector3(0.1, 0.1, 0.16), door + Vector3(0.42, 1.05, 0), Color(0.85, 0.7, 0.3))
+	houses.append({"door": door, "out": Vector3(0, 0, -1 if north else 1), "b": b})
+
+
+## Cubeburg State Prison: high walls, watchtowers, cell blocks, and a barred
+## gate in the east wall. A road runs from the gate into town.
+func _prison() -> void:
+	var c := PRISON
+	var hx := 45.0
+	var hz := 50.0
+	var h := 7.0
+	var gap := 6.0
+	var wall := Color(0.66, 0.64, 0.6)
+	var steel := Color(0.3, 0.32, 0.35)
+	var wire := Color(0.78, 0.78, 0.8)
+	_deco(Vector3(hx * 2, 0.03, hz * 2), c + Vector3(0, 0.015, 0), Color(0.56, 0.53, 0.48))
+	_deco(Vector3(14, 0.05, 24), c + Vector3(-12, 0.03, 0), Color(0.62, 0.35, 0.25))
+	for seg in [[Vector3(hx * 2 + 1, h, 1), Vector3(0, 0, -hz)], [Vector3(hx * 2 + 1, h, 1), Vector3(0, 0, hz)],
+			[Vector3(1, h, hz * 2), Vector3(-hx, 0, 0)],
+			[Vector3(1, h, hz - gap), Vector3(hx, 0, -(hz + gap) * 0.5)], [Vector3(1, h, hz - gap), Vector3(hx, 0, (hz + gap) * 0.5)]]:
+		var size: Vector3 = seg[0]
+		var at: Vector3 = c + seg[1]
+		_solid(size, at + Vector3(0, h * 0.5, 0), wall)
+		# Razor wire along the top
+		_deco(Vector3(size.x + 0.2, 0.5, size.z + 0.2), at + Vector3(0, h + 0.3, 0), wire)
+		_deco(Vector3(size.x * 0.98 + 0.1, 0.12, size.z * 0.98 + 0.1), at + Vector3(0, h + 0.7, 0), wire.darkened(0.3))
+	# The gate: steel bars, shut for good behind you
+	_collider(Vector3(0.6, h - 1.0, gap * 2), c + Vector3(hx, (h - 1.0) * 0.5, 0))
+	for k in 13:
+		_deco(Vector3(0.14, h - 1.0, 0.14), c + Vector3(hx, (h - 1.0) * 0.5, -gap + k), steel)
+	for y in [1.0, 3.2, 5.6]:
+		_deco(Vector3(0.24, 0.24, gap * 2), c + Vector3(hx, y, 0), steel)
+	for sgn in [-1.0, 1.0]:
+		_solid(Vector3(5, 9, 4), c + Vector3(hx + 1.0, 4.5, sgn * (gap + 2.0)), Color(0.58, 0.56, 0.52))
+		_deco(Vector3(5.6, 0.4, 4.6), c + Vector3(hx + 1.0, 9.2, sgn * (gap + 2.0)), steel)
+		_deco(Vector3(0.1, 1.0, 2.4), c + Vector3(hx + 3.55, 5.5, sgn * (gap + 2.0)), Color(0.25, 0.35, 0.45))
+	# Watchtowers at the corners, searchlights on top
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			var tp := c + Vector3(sx * hx, 0, sz * hz)
+			_solid(Vector3(3, 12, 3), tp + Vector3(0, 6, 0), wall.darkened(0.1))
+			_deco(Vector3(5, 2.4, 5), tp + Vector3(0, 13.2, 0), Color(0.22, 0.3, 0.36))
+			_deco(Vector3(6, 0.4, 6), tp + Vector3(0, 14.6, 0), steel)
+			_deco(Vector3(0.6, 0.5, 0.6), tp + Vector3(0, 15.1, 0), Color(1, 0.95, 0.7), true)
+	# Cell blocks and the office (voxel buildings: they can be blown apart)
+	_new_building(c + Vector3(-38, 0, -42), Vector3i(30, 10, 14), Color(0.72, 0.7, 0.64), Color(0.2, 0.22, 0.25), Color(0.45, 0.45, 0.45), VB.S_NARROW)
+	_new_building(c + Vector3(-38, 0, 28), Vector3i(30, 10, 14), Color(0.72, 0.7, 0.64), Color(0.2, 0.22, 0.25), Color(0.45, 0.45, 0.45), VB.S_NARROW)
+	_new_building(c + Vector3(8, 0, -14), Vector3i(16, 7, 28), Color(0.8, 0.78, 0.72), Color(0.25, 0.3, 0.36), Color(0.4, 0.4, 0.42), VB.S_CLASSIC)
+	var sign := Label3D.new()
+	sign.text = "CUBEBURG STATE PRISON"
+	sign.font_size = 110
+	sign.pixel_size = 0.016
+	sign.modulate = Color(0.95, 0.92, 0.85)
+	sign.outline_size = 14
+	sign.position = c + Vector3(hx + 3.75, 10.6, 0)
+	sign.rotation.y = PI / 2
+	add_child(sign)
+	_deco(Vector3(0.3, 2.6, 27.0), c + Vector3(hx + 3.4, 10.6, 0), Color(0.18, 0.2, 0.24))
+	# The road into town, with a dashed centre line, and a bus stop by the gate
+	var x_a := c.x + hx
+	var x_b := -6.0
+	_deco(Vector3(x_b - x_a, 0.04, 12), Vector3((x_a + x_b) * 0.5, 0.03, c.z), Color(0.2, 0.2, 0.22))
+	var x := x_a + 4.0
+	while x < x_b - 2.0:
+		_deco(Vector3(3, 0.05, 0.2), Vector3(x, 0.04, c.z), Color(0.95, 0.85, 0.3))
+		x += 7.0
+	_bench(Vector3(x_a + 12.0, 0, c.z - 7.5), PI)
+	_deco(Vector3(0.12, 2.6, 0.12), Vector3(x_a + 15.0, 1.3, c.z - 7.4), steel)
+	_deco(Vector3(0.9, 0.6, 0.06), Vector3(x_a + 15.0, 2.4, c.z - 7.4), Color(0.15, 0.4, 0.75))
+
+
+## The police station: offices along the north side, a parking lot for the
+## cruisers, and the booking bay where suspects are brought in.
+func _station(x0: float, z0: float, w: float) -> void:
+	var b := _new_building(Vector3(x0 + 2, 0, z0 + 2), Vector3i(24, 9, 11), Color(0.84, 0.86, 0.9), Color(0.2, 0.3, 0.45), Color(0.3, 0.32, 0.4), VB.S_CLASSIC)
+	var blue := Color(0.15, 0.3, 0.75)
+	for face in [[z0 + 13.06, 0.0], [z0 + 1.94, PI]]:
+		_deco(Vector3(24, 0.6, 0.1), Vector3(x0 + 14, 6.2, face[0]), blue)
+		var l := Label3D.new()
+		l.text = "CUBEBURG POLICE"
+		l.font_size = 110
+		l.pixel_size = 0.016
+		l.modulate = Color(0.9, 0.95, 1.0)
+		l.outline_size = 14
+		l.outline_modulate = Color(0.05, 0.1, 0.3)
+		l.position = Vector3(x0 + 14, 7.7, face[0] + (0.05 if face[1] == 0.0 else -0.05))
+		l.rotation.y = face[1]
+		add_child(l)
+	# Parking lot with bays for the cruisers
+	_deco(Vector3(w, 0.06, 15), Vector3(x0 + w * 0.5, 0.03, z0 + 20.5), Color(0.24, 0.24, 0.26))
+	for k in 4:
+		_deco(Vector3(0.15, 0.07, 5.5), Vector3(x0 + 1 + k * 6, 0.035, z0 + 21), Color(0.92, 0.92, 0.92))
+	cop_spots.clear()
+	for k in 3:
+		cop_spots.append([Vector3(x0 + 4 + k * 6, 0.3, z0 + 21), PI])
+	# The booking bay by the back door
+	booking = Rect2(x0 + 20, z0 + 13, 8.5, 15.5)
+	var yellow := Color(0.95, 0.78, 0.1)
+	_deco(Vector3(8, 0.07, 0.3), Vector3(x0 + 24, 0.04, z0 + 13.4), yellow)
+	_deco(Vector3(0.3, 0.07, 14.6), Vector3(x0 + 20.15, 0.04, z0 + 20.7), yellow)
+	_deco(Vector3(0.3, 0.07, 14.6), Vector3(x0 + 27.85, 0.04, z0 + 20.7), yellow)
+	for k in 6:
+		_deco(Vector3(7.4, 0.068, 0.5), Vector3(x0 + 24, 0.038, z0 + 15.5 + k * 2.4), yellow.darkened(0.35), false, 0.6)
+	var bl := Label3D.new()
+	bl.text = "BOOKING"
+	bl.font_size = 120
+	bl.pixel_size = 0.014
+	bl.modulate = yellow
+	bl.outline_size = 10
+	bl.rotation.x = -PI / 2
+	bl.position = Vector3(x0 + 24, 0.09, z0 + 25.5)
+	add_child(bl)
+	station_door = Vector3(x0 + 24, 0, z0 + 13.1)
+	_deco(Vector3(2.6, 2.6, 0.12), station_door + Vector3(0, 1.3, 0), Color(0.22, 0.28, 0.38))
+	_deco(Vector3(2.4, 0.3, 0.3), station_door + Vector3(0, 2.8, 0.1), blue, true)
+	# Flag pole on the corner
+	_deco(Vector3(0.14, 9, 0.14), Vector3(x0 + 1.0, 4.5, z0 + 27.0), Color(0.8, 0.8, 0.82))
+	_deco(Vector3(0.05, 1.2, 1.9), Vector3(x0 + 1.0, 8.2, z0 + 26.0), blue)
+
+
+## Cubeburg Motors: a glass showroom and a lot of cars with price tags.
+func _dealer(x0: float, z0: float, w: float) -> void:
+	_new_building(Vector3(x0 + 2, 0, z0 + 2), Vector3i(12, 5, 9), Color(0.92, 0.92, 0.94), Color(0.35, 0.55, 0.7), Color(0.3, 0.3, 0.32), VB.S_CURTAIN)
+	_deco(Vector3(w - 1, 0.06, w - 1), Vector3(x0 + w * 0.5, 0.03, z0 + w * 0.5), Color(0.33, 0.33, 0.35))
+	var l := Label3D.new()
+	l.text = "CUBEBURG MOTORS"
+	l.font_size = 110
+	l.pixel_size = 0.018
+	l.modulate = Color(1, 0.85, 0.3)
+	l.outline_size = 14
+	l.position = Vector3(x0 + 21, 6.5, z0 + 27.5)
+	add_child(l)
+	_deco(Vector3(0.2, 6.0, 0.2), Vector3(x0 + 21, 3.0, z0 + 27.4), Color(0.3, 0.3, 0.32))
+	# Bunting over the lot
+	var fc := [Color(0.9, 0.15, 0.15), Color(1, 0.85, 0.1), Color(0.15, 0.45, 0.95), Color(0.95, 0.95, 0.95)]
+	for k in 24:
+		_deco(Vector3(0.5, 0.5, 0.05), Vector3(x0 + 1.0 + k * 1.15, 4.2 - sin(k / 23.0 * PI) * 0.8, z0 + 14.0), fc[k % 4], false, 0.0)
+	dealer_spots = [
+		[Vector3(x0 + 4.0, 0.3, z0 + 21.5), PI, true, 0, 14000],
+		[Vector3(x0 + 10.0, 0.3, z0 + 21.5), PI, true, 1, 9500],
+		[Vector3(x0 + 16.0, 0.3, z0 + 21.5), PI, false, 2, 3200],
+		[Vector3(x0 + 22.0, 0.3, z0 + 21.5), PI, false, 0, 2200],
+		[Vector3(x0 + 21.0, 0.3, z0 + 7.0), -PI / 2, false, 1, 1600],
+	]
+
+
+## The waiting room: a closed hall far off the map where online players
+## gather until the host starts. Convicts on the red side, police on the blue.
+func _lobby() -> void:
+	var c := LOBBY
+	var wallc := Color(0.78, 0.76, 0.72)
+	_solid(Vector3(44, 1, 30), c + Vector3(0, -0.5, 0), Color(0.36, 0.35, 0.34))
+	_solid(Vector3(44, 9, 1), c + Vector3(0, 4.5, -15), wallc)
+	_solid(Vector3(44, 9, 1), c + Vector3(0, 4.5, 15), wallc)
+	_solid(Vector3(1, 9, 30), c + Vector3(-22, 4.5, 0), wallc)
+	_solid(Vector3(1, 9, 30), c + Vector3(22, 4.5, 0), wallc)
+	_solid(Vector3(44, 1, 30), c + Vector3(0, 9.5, 0), Color(0.25, 0.25, 0.27))
+	_deco(Vector3(43, 1.2, 0.1), c + Vector3(0, 0.6, -14.45), Color(0.3, 0.32, 0.35))
+	for pad in [[-11.0, Color(0.62, 0.2, 0.14), "CONVICTS"], [11.0, Color(0.16, 0.3, 0.68), "POLICE"]]:
+		_deco(Vector3(16, 0.04, 16), c + Vector3(pad[0], 0.02, 3), pad[1])
+		var l := Label3D.new()
+		l.text = pad[2]
+		l.font_size = 140
+		l.pixel_size = 0.02
+		l.modulate = Color(1, 1, 1, 0.9)
+		l.rotation.x = -PI / 2
+		l.position = c + Vector3(pad[0], 0.06, 9)
+		add_child(l)
+	for x in [-16.0, -6.0, 6.0, 16.0]:
+		_bench(c + Vector3(x, 0, 13.5), 0.0)
+	for x in [-12.0, 0.0, 12.0]:
+		var o := OmniLight3D.new()
+		o.position = c + Vector3(x, 7.5, 0)
+		o.omni_range = 22.0
+		o.light_energy = 1.6
+		o.light_color = Color(1, 0.96, 0.88)
+		add_child(o)
+		_deco(Vector3(3, 0.12, 0.5), c + Vector3(x, 8.95, 0), Color(1, 0.97, 0.9), true)
+
+
+## Which half of the waiting room a point is in: "robber", "cop" or "".
+func lobby_side(p: Vector3) -> String:
+	var d := p - LOBBY
+	if absf(d.z - 3.0) > 8.0 or absf(d.x) > 19.0:
+		return ""
+	if d.x < -3.0:
+		return "robber"
+	if d.x > 3.0:
+		return "cop"
+	return ""
+
+
+## A street address for the police radio: "Oak Ave & 5th St".
+func place_name(p: Vector3) -> String:
+	if p.x < -50.0:
+		return "Cubeburg State Prison" if p.x < PRISON.x + 50.0 else "the prison road"
+	if p.z > BASE_Z - 4.0:
+		return "the air base"
+	if p.x > CITY + 30.0:
+		return "the airfield"
+	var ix := clampi(roundi(p.x / B), 0, NB)
+	var iz := clampi(roundi(p.z / B), 0, NB)
+	return "%s Ave & %s St" % [AVENUES[ix], _ordinal(iz + 1)]
+
+
+static func _ordinal(n: int) -> String:
+	var suf := "th"
+	if n % 100 < 11 or n % 100 > 13:
+		suf = ["th", "st", "nd", "rd", "th", "th", "th", "th", "th", "th"][n % 10]
+	return "%d%s" % [n, suf]
+
+
+func in_booking(p: Vector3) -> bool:
+	return booking.has_point(Vector2(p.x, p.z))

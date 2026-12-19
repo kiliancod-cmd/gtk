@@ -14,14 +14,23 @@ extends Node
 ## simulates it and sends its position; everyone else shows a copy that follows
 ## along. Getting into a vehicle makes you its owner.
 ##
-## Teams come from the slot: slots 0-2 are robbers, 3-5 are cops. Teammates
-## can't hurt each other. A robber taken out by a cop is busted: half their
-## cash goes to that cop.
+## Teams come from the slot: slots 0-2 are robbers (convicts), 3-5 are cops.
+## Teammates can't hurt each other.
+##
+## The game starts in the waiting room (phase "lobby"): players walk onto the
+## red or blue side to pick a team, and the host presses Enter to start. Then
+## everyone is sent to the prison gate or the police station (phase "play").
+## Players who join later go straight into the city.
+##
+## Cops get a dispatch call for every serious crime a robber commits. A cop
+## handcuffs a robber who gave up (or can barely stand), puts them in the back
+## of a car and drives them to the station's booking bay. Booked or killed by
+## the police, a robber loses everything; half their cash goes to the cop.
 
 const PORT := 24565
 const MAX_PLAYERS := 6
 const TEAM_SIZE := 3
-const VERSION := 6
+const VERSION := 7
 const SEND_RATE := 20.0
 # Robbers wear warm colours, cops are told apart by blue name tags
 const SLOT_COLORS := [Color(0.92, 0.32, 0.22), Color(0.98, 0.62, 0.15), Color(0.72, 0.32, 0.88),
@@ -31,12 +40,14 @@ const TEAM_NAMES := {"robber": "Robbers", "cop": "Cops"}
 const LOG_MAX := 30000
 
 const RemotePlayer = preload("res://scripts/remote_player.gd")
+const Weapons = preload("res://scripts/weapons.gd")
 
 signal status(text: String)    # connection progress, for the menu
 signal joined                  # the host let us in: time to load the city
 
 var active := false
 var is_host := false
+var phase := "play"            # "lobby": the waiting room, before the host starts
 var my_name := "Player"
 var my_slot := 0
 var my_team := "robber"        # chosen in the menu; online the host may put you on the other team
@@ -75,6 +86,7 @@ func host(player_name: String, team := "robber") -> String:
 	my_slot = 0 if team == "robber" else TEAM_SIZE
 	team_switched = false
 	roster = {1: {"name": player_name, "slot": my_slot}}
+	phase = "lobby"
 	return ""
 
 
@@ -102,6 +114,7 @@ func leave() -> void:
 func _reset() -> void:
 	active = false
 	is_host = false
+	phase = "play"
 	roster = {}
 	puppets = {}
 	vehicles = {}
@@ -190,7 +203,10 @@ func _on_server_gone() -> void:
 
 
 func _on_peer_connected(id: int) -> void:
-	_patient(id)   # the new player says hello first; the host answers
+	# The new player says hello first; the host answers. (Other players only
+	# have a connection to the host, not to each other.)
+	if is_host:
+		_patient(id)
 
 
 ## Building the city takes a while on a slow computer, and the game cannot
@@ -254,7 +270,7 @@ func _hello(player_name: String, version: int, team: String) -> void:
 	if n == "":
 		n = "Player %d" % (slot + 1)
 	roster[id] = {"name": n, "slot": slot}
-	_welcome.rpc_id(id, slot, roster, _log)
+	_welcome.rpc_id(id, slot, roster, _log, phase)
 	_roster.rpc(roster)
 	Game.say("%s joined" % n)
 
@@ -273,7 +289,8 @@ func _rejected(reason: String) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
-func _welcome(slot: int, r: Dictionary, log: Array) -> void:
+func _welcome(slot: int, r: Dictionary, log: Array, ph: String) -> void:
+	phase = ph
 	my_slot = slot
 	my_team = team_of_slot(slot)
 	team_switched = my_team != _want_team
@@ -286,9 +303,77 @@ func _welcome(slot: int, r: Dictionary, log: Array) -> void:
 @rpc("authority", "call_remote", "reliable")
 func _roster(r: Dictionary) -> void:
 	roster = r
+	_apply_roster()
+
+
+func _apply_roster() -> void:
 	for id in puppets:
 		if roster.has(id) and is_instance_valid(puppets[id]):
 			puppets[id].set_info(roster[id].name, roster[id].slot)
+	var me := my_id()
+	if roster.has(me) and roster[me].slot != my_slot:
+		# The host moved us to the other team (in the waiting room)
+		my_slot = roster[me].slot
+		my_team = team_of_slot(my_slot)
+		if Game.player:
+			Game.player.change_team()
+		Game.say("You're with the %s now" % TEAM_NAMES[my_team].to_lower())
+
+
+# ---------------------------------------------------------------- waiting room
+
+## Ask the host for a place in the other team (only in the waiting room).
+func ask_team(team: String) -> void:
+	if not active or phase != "lobby":
+		return
+	if is_host:
+		_team_request(1, team)
+	else:
+		_ask_team_rpc.rpc_id(1, team)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _ask_team_rpc(team: String) -> void:
+	if is_host:
+		_team_request(multiplayer.get_remote_sender_id(), team)
+
+
+func _team_request(id: int, team: String) -> void:
+	if phase != "lobby" or not roster.has(id) or team_of(id) == team:
+		return
+	var used: Array = []
+	for pid in roster:
+		used.append(roster[pid].slot)
+	var first := 0 if team == "robber" else TEAM_SIZE
+	for s in range(first, first + TEAM_SIZE):
+		if not (s in used):
+			roster[id].slot = s
+			_apply_roster()
+			_roster.rpc(roster)
+			say_all("%s joined the %s" % [roster[id].name, TEAM_NAMES[team].to_lower()])
+			return
+	var full := "The %s are full (3 at most)" % TEAM_NAMES[team].to_lower()
+	if id == 1:
+		Game.say(full)
+	else:
+		_feed.rpc_id(id, full)
+
+
+## The host starts the game: everybody leaves the waiting room.
+func start_game() -> void:
+	if not is_host or phase != "lobby":
+		return
+	phase = "play"
+	_start.rpc()
+	if Game.story:
+		Game.story.begin()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _start() -> void:
+	phase = "play"
+	if world_ready and Game.story:
+		Game.story.begin()
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -401,9 +486,13 @@ func _physics_process(delta: float) -> void:
 	var vkey := ""
 	if p.vehicle and is_instance_valid(p.vehicle):
 		vkey = p.vehicle.net_key
-	# Flags: aiming, dead, parachute, wanted stars (3 bits), which gun (2 bits)
+	if p.seat and is_instance_valid(p.seat):
+		vkey = "p:" + p.seat.net_key     # in the back seat (not driving it)
+	# Flags: aiming, dead, parachute, wanted stars (3 bits), which weapon (3 bits),
+	# hands up, handcuffed
 	var flags: int = (1 if p.aiming else 0) | (2 if p.dead else 0) | (4 if p.parachute else 0) \
-		| (Game.stars() << 3) | (p.wi << 6)
+		| (Game.stars() << 3) | (maxi(Weapons.ALL.find(p.weapon().id), 0) << 6) \
+		| (512 if p.hands_up else 0) | (1024 if p.cuffed else 0)
 	_pstate.rpc(p.global_position, p.model.rotation.y, Vector2(p.velocity.x, p.velocity.z).length(), flags, vkey, p.health)
 	for key in vehicles:
 		var v = vehicles[key]
@@ -480,9 +569,11 @@ func _claim(key: String, owner: int, kind: String, paint: Color, xf: Transform3D
 	if owner == my_id():
 		v.net_set_puppet(false)
 		return
-	# Somebody else took it (if we were sitting in it, we are out)
+	# Somebody else took it (if we were sitting in it, we are out). Not for sale any more.
 	if Game.player and Game.player.vehicle == v:
 		Game.player.exit_vehicle()
+	if Game.story:
+		Game.story.sold(v)
 	v.net_set_puppet(true)
 	if fresh:
 		v.global_transform = xf
@@ -540,34 +631,89 @@ func _hurt(amount: float) -> void:
 
 
 ## The local player died: tell everyone who did it. A robber taken out by
-## a cop is busted: half their cash goes to the cop. Returns the cash lost
-## that way (0 if not busted).
-func report_death() -> int:
+## a cop player is busted: half their cash goes to that cop.
+func report_death(busted: bool) -> void:
 	if not active:
-		return 0
+		return
 	var who := my_name
-	var lost := 0
 	if Game.now() - last_attack_t < 6.0 and roster.has(last_attacker):
 		var killer: String = roster[last_attacker].name
-		if my_team == "robber" and team_of(last_attacker) == "cop":
-			lost = int(Game.money * 0.5)
+		if busted and team_of(last_attacker) == "cop":
 			say_all("%s busted %s" % [killer, who])
-			_bounty.rpc_id(last_attacker, lost, who, Game.stars())
+			_bounty.rpc_id(last_attacker, int(Game.money * 0.5), who, Game.stars(), false)
 		else:
 			say_all("%s took out %s" % [killer, who])
+	elif busted:
+		say_all("The police took down %s" % who)
 	else:
 		say_all("%s got flattened" % who)
 	last_attacker = 0
-	return lost
 
 
-## We (a cop) busted a robber: their loot, plus a reward for each wanted star.
+## We (a cop) busted a robber: half their loot, plus a reward for each wanted
+## star. Bringing them in alive pays better than shooting them.
 @rpc("any_peer", "call_remote", "reliable")
-func _bounty(loot: int, who: String, stars: int) -> void:
-	var reward := loot + 200 + stars * 150
-	Game.add_money(reward, "Busted %s" % who)
+func _bounty(loot: int, who: String, stars: int, alive := false) -> void:
+	var reward := loot + (400 + stars * 200 if alive else 150 + stars * 100)
+	Game.add_money(reward, ("Booked %s" if alive else "Busted %s") % who)
 	if Game.hud:
-		Game.hud.big_text("BUSTED %s" % who.to_upper(), 2.5)
+		Game.hud.big_text(("BOOKED %s" if alive else "BUSTED %s") % who.to_upper(), 2.5)
+
+
+# ---------------------------------------------------------------- police work
+
+## A crime the local robber just committed: every cop gets the call.
+func incident(text: String, pos: Vector3) -> void:
+	if active:
+		_incident.rpc(text, pos, my_name)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _incident(text: String, pos: Vector3, who: String) -> void:
+	if world_ready and my_team == "cop" and phase == "play" and Game.story:
+		Game.story.dispatch(text, pos, who, multiplayer.get_remote_sender_id())
+
+
+## Handcuff (or free) a robber player.
+func cuff(peer: int, on: bool) -> void:
+	if active:
+		_cuff.rpc_id(peer, on)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _cuff(on: bool) -> void:
+	var cop := multiplayer.get_remote_sender_id()
+	if world_ready and Game.player and team_of(cop) == "cop" and my_team == "robber":
+		Game.player.set_cuffed(on, cop)
+
+
+## Put a handcuffed robber in the back of the vehicle with this key ("" = out).
+func seat(peer: int, key: String) -> void:
+	if active:
+		_seat.rpc_id(peer, key)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _seat(key: String) -> void:
+	var cop := multiplayer.get_remote_sender_id()
+	if world_ready and Game.player and team_of(cop) == "cop" and my_team == "robber":
+		Game.player.set_seat(vehicles.get(key) if key != "" else null)
+
+
+## The cop brought this robber into the booking bay.
+func book(peer: int) -> void:
+	if active:
+		_book.rpc_id(peer)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _book() -> void:
+	var cop := multiplayer.get_remote_sender_id()
+	if not world_ready or Game.player == null or team_of(cop) != "cop" or my_team != "robber":
+		return
+	say_all("%s booked %s" % [roster[cop].name if roster.has(cop) else "The police", my_name])
+	_bounty.rpc_id(cop, int(Game.money * 0.5), my_name, Game.stars(), true)
+	Game.player.booked()
 
 
 # ---------------------------------------------------------------- shots and explosions

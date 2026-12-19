@@ -14,6 +14,9 @@ var stars := 0
 var vkey := ""
 var dead := false
 var health := 100.0
+var hands_up := false
+var cuffed := false
+var passenger := false        # riding in the back of a car (vkey "p:...")
 var model: Node3D
 var shape: CollisionShape3D
 var tag: Label3D
@@ -100,10 +103,14 @@ func net_update(pos: Vector3, yaw: float, spd: float, flags: int, key: String, h
 	if st != stars:
 		stars = st
 		_update_tag()
-	var guns: Array = Weapons.LOADOUT[team]
-	model.set_weapon(guns[clampi((flags >> 6) & 3, 0, guns.size() - 1)])
+	model.set_weapon(Weapons.ALL[clampi((flags >> 6) & 7, 0, Weapons.ALL.size() - 1)])
+	hands_up = (flags & 512) != 0
+	cuffed = (flags & 1024) != 0
+	model.hands_up = hands_up
+	model.cuffed = cuffed
 	health = hp
 	vkey = key
+	passenger = key.begins_with("p:")
 	var inside := vkey != ""
 	model.visible = not inside
 	shape.disabled = inside or dead
@@ -130,7 +137,7 @@ func _on_step() -> void:
 
 ## Shot or blown up by us: their game applies the damage.
 func take_damage(amount: float, src: Node, _pos = null) -> void:
-	if dead or vkey != "" or not Net.caused_by_me(src) or team == Net.my_team:
+	if dead or (vkey != "" and not passenger) or not Net.caused_by_me(src) or team == Net.my_team:
 		return
 	Net.hurt(peer, amount)
 	_flash()

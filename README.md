@@ -1,6 +1,6 @@
 # Cubeburg
 
-A voxel open-world sandbox made with [Godot 4.8](https://godotengine.org). Steal cars, fly planes, take a fighter jet or a tank from the air base, rob shops and people, outrun the police, and blow holes in buildings until they come down.
+A voxel open-world game made with [Godot 4.8](https://godotengine.org). You walk out of prison with nothing: no money, no family, and one known way to make money. Rob people, shops and houses, steal cars, buy guns, and stay ahead of the police. Or play the police, answer the radio calls and bring the convicts back in. There are also planes, a fighter jet, a tank, and buildings you can blow holes in until they come down.
 
 ## Play it
 
@@ -15,11 +15,18 @@ A voxel open-world sandbox made with [Godot 4.8](https://godotengine.org). Steal
 | Move / drive | W A S D |
 | Look / aim | Mouse |
 | Shoot / aim | Left click / right click |
-| Switch guns | 1 2 3 or mouse wheel |
+| Switch guns | 1 to 5 or mouse wheel |
 | Sprint / jump | Shift / Space |
 | Handbrake | Space (in a car) |
 | Rob a person | E (stand in front of them, gun out) |
 | Hold up a shop | Walk in, aim at the clerk (right click), keep aiming |
+| Break into a house | Hold E at its front door |
+| Buy at the gun shop | 1 to 5 while standing inside |
+| Buy / steal a car at the dealer | E buys it, F steals it |
+| Hands up (give yourself up) | X |
+| Handcuff someone (cops) | Hold E next to them |
+| Put a prisoner in the back (cops) | F next to the car |
+| Start the game (host, in the waiting room) | Enter |
 | Get in / out of a car, plane, jet or tank | F |
 | Show / hide controls | H |
 | Free the mouse | Esc (click to grab it again) |
@@ -30,25 +37,42 @@ A voxel open-world sandbox made with [Godot 4.8](https://godotengine.org). Steal
 
 **Tank:** W/S drive, A/D turn (on the spot when standing still). The turret and gun turn towards wherever you look, at their own pace. Left click fires a shell; reloading takes 2.5 seconds.
 
-## Teams: robbers and cops
+## The story: convicts and cops
 
-In the start menu you pick a team. It counts online (up to 3 robbers against up to 3 cops) and in solo play too.
+In the start menu you pick a side. It counts online (up to 3 convicts against up to 3 cops) and in solo play too.
 
-| | Robbers | Cops |
+| | Convicts | Cops |
 |---|---|---|
-| Guns | Glock, sawed-off double-barrel shotgun, rocket launcher | Glock, pump shotgun, AR-15 |
+| Start | released at the front gate of Cubeburg Prison, west of the city, with $60 and their fists | on duty at the police station, next to a cruiser |
+| Guns | whatever they can afford at Cubeburg Arms | Glock, pump shotgun, AR-15 |
 | Look | balaclava and a shirt in their own colour | navy uniform, cap and badge |
-| Start | downtown, next to a sports car | across town, next to a police cruiser |
-| Rules | rob shops and people, steal cars; the AI police hunt you when you are wanted | never wanted; the AI police are on your side; you can't rob anyone |
+| Job | make money through crime, spend it on guns, gear, cars and planes | answer the radio, arrest convicts, bring them to the booking bay |
 
-- **The guns:** the Glock fires as fast as you click. The shotguns fire a spread of pellets that hits hard up close and fades with distance. You rack the pump shotgun after each shot. The sawed-off fires both barrels in quick succession, then breaks open to reload two shells. The AR-15 is a quick, accurate semi-automatic. The rocket launcher blows holes in buildings.
-- **Busted:** if a cop takes out a robber, the robber is busted and loses half their cash. The cop gets that cash, plus $200 and $150 for each of the robber's wanted stars.
-- **No friendly fire:** teammates' bullets, rockets and cars can't hurt you. Their explosions still break walls and wreck cars.
-- Robbers' name tags show their wanted stars; cops' tags say POLICE. The guns are low-poly models, and you see which one each player is holding.
+**Convicts.** Punch people and take their wallets, then work your way up:
+
+- **Mugging and hold-ups:** E robs a person with your gun out. To hold up a shop you need a gun: walk in, aim at the clerk and keep aiming.
+- **Burglary:** houses have a front door. Hold E there to break in and grab what's inside ($80–420). The house alarm may go off (less often with a lock pick), or a neighbour may call it in. The same house is empty for a while afterwards.
+- **Carjacking and car theft:** F next to a car. Taking a parked car, a police cruiser, a plane or something off the dealer's lot gets reported.
+- **Cubeburg Arms** (two shops in town): Glock $250, sawed-off $900, rocket launcher $5,000, ammo boxes, body armour $350 (soaks up most of the damage until it is used up) and a lock pick $200. Stand inside and press 1 to 5.
+- **Cubeburg Motors** (car dealer): five cars from $1,600 to $14,000. E buys one, F steals it. A car you bought is yours: nobody calls the police when you get in. Planes at the airfield cost $25,000.
+- **Busted:** if the police arrest you, or kill you while chasing you, you lose your cash, guns, armour, lock pick and the cars you bought, and walk out of the prison gate again with nothing. Any other death sends you to the clinic, as before, with a 10% bill.
+- **Giving up:** X puts your hands up. A cop can then cuff you; an AI police officer walks over and arrests you.
+
+**Cops.** Patrol the city and listen to the radio:
+
+- **Calls:** every gunshot, robbery, burglary or theft by a convict comes over the radio with its street corner ("Armed robbery, Oak Ave & 5th St"). A red beam of light marks the spot in the city and on the minimap, with the distance shown. Calls fade after a while or once you get there.
+- **Arrests:** a convict who has put their hands up, or who is badly hurt, can be handcuffed: hold E next to them. They walk behind you. Next to a car, F puts them in the back seat. Drive them to the yellow **booking bay** behind the police station (a blue beam shows the way). Booking pays half their cash plus $400 and $200 per wanted star. You can also shoot convicts if you have to: that pays half their cash plus $150 and $100 per star.
+- **No convicts online?** The radio still sends you after AI suspects (muggings, shots fired, armed robberies). Point your gun at one and they usually give up. Cuff them and bring them in for $350.
+
+**Rules for both:** cops are never wanted, the AI police are on their side and they can't rob anyone. No friendly fire: teammates' bullets, rockets and cars can't hurt you (their explosions still break walls and wreck cars). Convicts' name tags show their wanted stars; cops' tags say POLICE.
+
+**The guns:** fists do a little damage up close. The Glock fires as fast as you click. The shotguns fire a spread of pellets that hits hard up close and fades with distance; you rack the pump shotgun after each shot, and the sawed-off fires both barrels, then breaks open to reload. The AR-15 is a quick, accurate semi-automatic. The rocket launcher blows holes in buildings. The guns are low-poly models, and you see which one each player is holding.
 
 ## Playing online (up to 6 players)
 
-The game has a start menu: pick **Robbers** or **Cops**, then **Play solo**, **Host an online game**, or **Join** a friend. If your team already has 3 players, you join the other team.
+The game has a start menu: pick **Convicts** or **Cops**, then **Play solo**, **Host an online game**, or **Join** a friend. If your team already has 3 players, you join the other team.
+
+Online, everybody first lands in a **waiting room**. A board on the wall lists who is on which side. Walk onto the red floor to become a convict or the blue floor to become a cop (as long as there's room). When everyone is in, the host presses **Enter**: convicts appear at the prison gate, cops at the police station. Anyone who joins later goes straight to their starting point.
 
 It is made for [Tailscale](https://tailscale.com), which puts your computers on one private network, so nobody has to open ports on their router:
 
@@ -63,6 +87,7 @@ What is shared: every player (dressed for their team, with a name tag and a mark
 
 ## What's in it
 
+- **Places:** Cubeburg Prison west of the city, with walls, watchtowers and a road into town. The police station with its car park and booking bay, the Cubeburg Motors car dealer, two Cubeburg Arms gun shops, and the clinic. Every street has a name, so the radio can tell cops where to go.
 - **The city:** 12 by 12 blocks. Glass and office towers downtown (some step back as they rise, with spires, machine rooms and water tanks on the roofs), offices around them, houses with stepped roofs and lawns on the edges, and warehouses with chimneys in the south-east corner. Streets have lamps, traffic lights, crosswalks, benches, bins, hydrants and trees; there are parks with ponds and flower beds, and plazas with fountains.
 - **Destructible city:** every building is made of half-metre voxels. Bullets chip small bites out of them, rockets blast holes, and fast cars smash through walls. Cut right through a building's base and everything above breaks off and falls.
 - **Building physics:** damage the base on one side (most of a floor gone, or the weight above no longer resting over what is left) and the building leans towards the damage and topples over. As it comes down it smashes holes in whatever it hits, flattens anyone underneath, and if it ends up propped on a stump or on the building next door, its weight grinds through that too. Online, the host decides what breaks so everybody sees the same city.
@@ -78,7 +103,7 @@ What is shared: every player (dressed for their team, with a name tag and a mark
 - **Air base** south of the city, past the guarded gate at the end of the main southern street: hangars, barracks, a control tower, fuel tanks, a radar and a long runway. Two **fighter jets** (one on the apron, one waiting at the west end of the runway) and two **tanks** by the gate. Taking one is a serious crime.
   - **Jet:** the turbine spools up over a few seconds. It lifts off at about 220 km/h after roughly 130 m of runway, reaches about 400 km/h on afterburner and can climb straight up. The gear tucks away in flight, and the exhaust glows orange on afterburner.
   - **Tank:** slow (about 40 km/h) but very hard to destroy. It drives straight through walls, shoves cars aside and runs people over. Its shells blow bigger holes than rockets. The tracks and wheels turn as it drives and the barrel recoils when it fires.
-- If you die you wake up at the clinic and pay 10% of your cash as a medical bill.
+- If you die (and weren't busted) you wake up at the clinic and pay 10% of your cash as a medical bill.
 
 ## Project layout
 
@@ -86,13 +111,14 @@ What is shared: every player (dressed for their team, with a name tag and a mark
 main.tscn             entry scene (everything is built in code)
 scripts/game.gd       global state: money, wanted level, explosions, effects
 scripts/main.gd       world setup, spawning traffic/people/police
-scripts/city.gd       city generator (districts, buildings, shops, parks, street decor, airfield, air base)
+scripts/city.gd       city generator (districts, buildings, shops, parks, street decor, prison, police station, car dealer, waiting room, airfield, air base)
+scripts/story.gd      the story rules: waiting room, release from prison, radio calls, arrests, booking, burglary, buying guns and cars
 scripts/humanoid.gd   blocky people, their walk cycle, and knocking off limbs
 scripts/voxel_building.gd  destructible voxel buildings, and when they lose their footing
 scripts/falling_chunk.gd   building pieces that break off, topple and fall
 scripts/player.gd     on-foot player, shooting, robbing
-scripts/weapons.gd    the two teams' guns: stats and low-poly models
-scripts/npc.gd        pedestrians and police officers
+scripts/weapons.gd    fists and guns: stats, prices and low-poly models
+scripts/npc.gd        pedestrians, police officers and AI suspects
 scripts/car.gd        cars: engine, gearbox, tyres, player, traffic AI and police AI
 scripts/car_model.gd  how each kind of car looks (also used for plane parts)
 scripts/plane.gd      airplanes
@@ -106,12 +132,13 @@ scripts/net.gd        online play: hosting, joining, keeping players in sync
 scripts/remote_player.gd  other players as seen on your screen
 scripts/menu.gd       start menu (menu.tscn is the first scene)
 tests/smoke.tscn      automated test that plays through the main features
+tests/story.tscn      a convict's career (add  -- cop  for a cop's shift: radio call, arrest, booking)
 tests/perf.tscn       timing check: load time and the cost of explosions and collapses
 tests/military.tscn   building toppling, fighter jet and tank check
 tests/teams.tscn      both teams' guns and rules, solo
 tests/traffic.tscn    traffic giving way at crosswalks, passing obstacles, lamp posts
 tests/drive.tscn      driving check: acceleration, gear changes, top speed, braking
-tests/net_test.gd     online test: a host and up to 5 clients on one computer, both teams (commands at the top of the file)
+tests/net_test.gd     online test: waiting room, start, a cop arresting a convict, host and up to 5 clients on one computer (commands at the top of the file)
 ```
 
 Run the automated test from a terminal:

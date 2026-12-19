@@ -1,7 +1,10 @@
 extends CharacterBody3D
 ## Pedestrians and police officers on foot.
 ## Pedestrians stroll the sidewalks, flee from gunfire and can be robbed.
-## Officers chase and shoot at the player while there is a wanted level.
+## Officers chase and shoot at the player while there is a wanted level, and
+## cuff a robber who puts their hands up.
+## Suspects (role "suspect") are AI criminals for cop players: masked, armed,
+## they run or shoot it out, and give up when held at gunpoint or hurt.
 
 const Humanoid = preload("res://scripts/humanoid.gd")
 
@@ -25,7 +28,9 @@ var threat := Vector3.ZERO
 var shoot_cd := 1.0
 var cash := 0
 var stuck_t := 0.0
-var role := "ped"     # ped | clerk
+var role := "ped"     # ped | clerk | suspect
+var seat_car: Node3D = null   # suspect in the back of this car
+var _aim_t := 0.0
 var shape: CollisionShape3D
 var pool: MeshInstance3D
 # People far from the player update less often and don't animate
@@ -56,6 +61,18 @@ func _ready() -> void:
 		model.build(Color(0.18, 0.28, 0.55), Color(0.1, 0.12, 0.2), SKINS.pick_random(), HAIRS.pick_random(), Color(0.1, 0.12, 0.25))
 		health = 80.0
 		speed = 1.5
+	elif role == "suspect":
+		add_to_group("suspect")
+		model.build(Color(0.16, 0.16, 0.18), Color(0.12, 0.12, 0.14), SKINS.pick_random(), HAIRS.pick_random(), Color(0, 0, 0, 0), Color(0.07, 0.07, 0.08))
+		health = 60.0
+		speed = 1.8
+		cash = randi_range(100, 300)
+		model.set_weapon("glock")
+		model.set_gun(true)
+		model.step.connect(_on_step)
+		cur = Game.city.nearest_corner(global_position)
+		_pick_next()
+		return
 	else:
 		var shirt: Color = Color(0.15, 0.55, 0.35) if role == "clerk" else SHIRTS.pick_random()
 		model.build(shirt, PANTS.pick_random(), SKINS.pick_random(), HAIRS.pick_random())
@@ -110,6 +127,9 @@ func _lod_every() -> int:
 
 func _physics_process(delta: float) -> void:
 	if dead:
+		return
+	if role == "suspect":
+		_suspect(delta)
 		return
 	_lod_acc += delta
 	var every := _lod_every()
@@ -201,6 +221,15 @@ func _chase(delta: float) -> void:
 	var to := aim_at - global_position
 	to.y = 0
 	var d := to.length()
+	if Game.player.hands_up and Game.player.vehicle == null:
+		# They gave up: walk over, gun on them, and cuff them
+		model.aiming = true
+		_move(to.normalized() if d > 1.8 else Vector3.ZERO, 4.0, delta)
+		model.rotation.y = lerp_angle(model.rotation.y, atan2(-to.x, -to.z), 0.3)
+		if d < 4.0:   # (reaching round a car in the way)
+			Game.player.ai_arrest()
+			_resume_walk()
+		return
 	var move := Vector3.ZERO
 	if d > 10.0:
 		move = to.normalized()
@@ -241,6 +270,11 @@ func panic(from: Vector3) -> void:
 			cower()
 		return
 	if dead or is_cop or state == "handsup":
+		return
+	if role == "suspect":
+		if state == "walk":
+			state = "flee"
+			state_t = 20.0
 		return
 	state = "flee"
 	threat = from
@@ -304,6 +338,8 @@ func _die(src: Node) -> void:
 	pool.rotation.y = model.rotation.y
 	pool.scale = Vector3(0.15, 1, 0.15)
 	create_tween().tween_property(pool, "scale", Vector3.ONE, 4.0).set_ease(Tween.EASE_OUT)
+	if role == "suspect" and Net.my_team == "cop" and (src == Game.player or (src != null and src == Game.player.vehicle)):
+		Game.add_money(120, "Suspect down")
 	if src == Game.player or (src != null and src == Game.player.vehicle):
 		Game.crime(1.5 if is_cop else 1.0, "Officer down!" if is_cop else "")
 	if cash > 0:
@@ -350,3 +386,122 @@ func _hit_corpse(amount: float, src: Node, pos) -> void:
 			model.detach(part, away * 4.0 + Vector3.UP * 2.0)
 		else:
 			model.splatter(pos, away, 3)
+
+
+# ---------------------------------------------------------------- AI criminals
+
+## A suspect's mind: hang around until a cop shows up, then run or shoot it
+## out. Held at gunpoint (or badly hurt) they give up and can be cuffed.
+func _suspect(delta: float) -> void:
+	state_t -= delta
+	shoot_cd -= delta
+	var p := Game.player
+	match state:
+		"seated":
+			if not is_instance_valid(seat_car) or seat_car.wrecked:
+				# The car is gone: out on the road, still in cuffs
+				state = "cuffed"
+				visible = true
+				shape.set_deferred("disabled", false)
+				return
+			global_position = seat_car.global_position + Vector3.UP * 0.3
+			return
+		"cuffed":
+			var to := p.global_position - global_position
+			to.y = 0
+			var d := to.length()
+			if p.vehicle == null and d > 25.0:
+				global_position = p.global_position - to.normalized() * 2.0
+				return
+			_move(to.normalized() if d > 2.0 and p.vehicle == null else Vector3.ZERO, clampf(d * 1.6, 1.5, 7.0), delta)
+			return
+		"surrender":
+			_move(Vector3.ZERO, 0.0, delta)
+			face(p.global_position)
+			if state_t <= 0.0:
+				# Nobody came to cuff them: off again
+				model.hands_up = false
+				state = "flee"
+				state_t = 15.0
+			return
+	var body := Game.player_body()
+	var cop_d := global_position.distance_to(body.global_position)
+	var held: bool = Net.my_team == "cop" and not p.dead and p.vehicle == null and p.aiming and cop_d < 25.0 and _in_sights()
+	_aim_t = _aim_t + delta if held else maxf(_aim_t - delta, 0.0)
+	if health <= 25.0 or (_aim_t > 1.0 and (randf() < 0.7 or health < 40.0)):
+		_surrender()
+		return
+	if _aim_t > 1.0:
+		_aim_t = 0.0
+		state = "fight"
+	if state == "walk" and cop_d < 30.0 and Net.my_team == "cop":
+		state = "flee" if randf() < 0.6 else "fight"
+		state_t = 20.0
+	match state:
+		"walk":
+			var to := target - global_position
+			to.y = 0
+			if to.length() < 1.0:
+				_pick_next()
+			_move(to.normalized(), speed, delta)
+		"flee":
+			var away := global_position - body.global_position
+			away.y = 0
+			_move(away.normalized(), 5.2, delta)
+			if cop_d > 80.0 and state_t <= 0.0:
+				_resume_walk()
+		"fight":
+			var to := body.global_position - global_position
+			to.y = 0
+			model.aiming = cop_d < 35.0
+			_move(to.normalized() if cop_d > 12.0 else Vector3.ZERO, 4.5, delta)
+			model.rotation.y = lerp_angle(model.rotation.y, atan2(-to.x, -to.z), 0.3)
+			if cop_d > 55.0:
+				state = "flee"
+				state_t = 10.0
+			elif cop_d < 35.0 and shoot_cd <= 0.0:
+				shoot_cd = randf_range(0.8, 1.4)
+				var muzzle := global_position + Vector3.UP * 1.45
+				var aim_at := body.global_position + Vector3.UP
+				var hit := Game.ray(muzzle, aim_at, [get_rid()])
+				var miss := Vector3(randf_range(-1.5, 1.5), randf_range(-0.5, 1.5), randf_range(-1.5, 1.5))
+				if hit and (hit.collider == body or hit.collider == p) and randf() < 0.3:
+					miss = Vector3.ZERO
+					body.take_damage(6.0, self, aim_at)
+				Game.tracer(muzzle, aim_at + miss, Color(1, 0.7, 0.4))
+				Sfx.play("glock", muzzle, -2.0, 1.0, 14.0)
+				Game.alert(global_position, 30.0)
+		_:
+			_resume_walk()
+
+
+## Is the cop's gun pointed at us?
+func _in_sights() -> bool:
+	var cam: Camera3D = Game.cam_rig.cam
+	var to: Vector3 = global_position + Vector3.UP * 1.2 - cam.global_position
+	return (-cam.global_transform.basis.z).dot(to.normalized()) > 0.96
+
+
+func _surrender() -> void:
+	state = "surrender"
+	state_t = 30.0
+	_aim_t = 0.0
+	model.aiming = false
+	model.hands_up = true
+	if Game.player.global_position.distance_to(global_position) < 40.0:
+		Game.say("The suspect gives up. Walk up and hold E to cuff him.")
+
+
+func cuff(_cop: Node) -> void:
+	state = "cuffed"
+	model.hands_up = false
+	model.aiming = false
+	model.cuffed = true
+	model.set_gun(false)
+
+
+func seat_in(car: Node3D) -> void:
+	state = "seated"
+	seat_car = car
+	visible = false
+	shape.set_deferred("disabled", true)

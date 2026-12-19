@@ -4,14 +4,18 @@ extends Area3D
 ## them: they raise their hands and throw bundles of cash at you.
 ## Look away for too long and they duck behind the counter.
 ## The node sits at the centre of the room's floor; the door is on its -Z side.
+## A gun shop (guns = true) can't be held up: its clerk sells guns, ammo and
+## gear instead (see story.gd).
 
 const NPC = preload("res://scripts/npc.gd")
 const Pickup = preload("res://scripts/pickup.gd")
 const Model = preload("res://scripts/car_model.gd")
+const Weapons = preload("res://scripts/weapons.gd")
 const BUNDLES := 4
 
 var store_name := "Shop"
 var payout := Vector2i(300, 800)
+var guns := false
 var w := 6.0
 var d := 6.0
 var cooldown := 0.0
@@ -62,6 +66,8 @@ func _interior() -> void:
 	if shelf_len > 0.8:
 		var sz := -d / 2 + 0.6 + shelf_len / 2
 		var goods := [Color(0.9, 0.2, 0.2), Color(0.2, 0.5, 0.9), Color(0.95, 0.8, 0.2), Color(0.3, 0.75, 0.35), Color(0.9, 0.5, 0.1)]
+		if guns:
+			goods = [Color(0.12, 0.12, 0.13), Color(0.3, 0.32, 0.35), Color(0.45, 0.3, 0.16), Color(0.33, 0.37, 0.22), Color(0.2, 0.2, 0.22)]
 		for side in [-1.0, 1.0]:
 			var x: float = side * (w / 2 - 0.35)
 			_solid(Vector3(0.6, 2.0, shelf_len), Vector3(x, 1.0, sz), Color(0.4, 0.4, 0.43))
@@ -120,10 +126,12 @@ func _clerk_ok() -> bool:
 
 ## Text for the on-screen prompt while the player is inside.
 func hint() -> String:
-	if state == "holdup" or Net.my_team == "cop":
+	if state == "holdup" or Net.my_team == "cop" or guns:
 		return ""
 	if not _clerk_ok():
 		return ""
+	if Game.player and Weapons.is_melee(Game.player.weapon()):
+		return "You need a gun to hold up %s. Cubeburg Arms sells them." % store_name
 	if cooldown > 0.0:
 		return "The register is empty. Come back later."
 	return "Point your gun at the clerk (hold right click) to rob %s" % store_name
@@ -131,7 +139,9 @@ func hint() -> String:
 
 func _aimed_at_clerk() -> bool:
 	var p := Game.player
-	if not player_in or p.dead or p.vehicle or not p.aiming or not _clerk_ok() or Net.my_team == "cop":
+	if not player_in or p.dead or p.vehicle or not p.aiming or not _clerk_ok() or Net.my_team == "cop" or guns:
+		return false
+	if Weapons.is_melee(p.weapon()):
 		return false
 	var cam: Camera3D = Game.cam_rig.cam
 	var to: Vector3 = clerk.global_position + Vector3.UP * 1.2 - cam.global_position
@@ -190,10 +200,10 @@ func _start() -> void:
 	if randf() < 0.5:
 		alarm.play()
 		alarm_t = 9999.0
-		Game.crime(2.0, "Holding up %s! The alarm went off!" % store_name)
+		Game.crime(2.0, "Holding up %s! The alarm went off!" % store_name, "Armed robbery at %s, alarm ringing" % store_name, global_position)
 	else:
 		alarm_t = 0.0
-		Game.crime(1.4, "Holding up %s!" % store_name)
+		Game.crime(1.4, "Holding up %s!" % store_name, "Armed robbery at %s" % store_name, global_position)
 	Game.alert(global_position, 25.0)
 
 

@@ -1,8 +1,10 @@
 extends RefCounted
-## The guns: what each team carries, how each gun behaves, and how it looks.
+## The guns: what each team carries, how each gun behaves, how it looks,
+## and what the gun shop sells.
 ##
-## Cops:     Glock, pump shotgun, AR-15
-## Robbers:  Glock, sawed-off double barrel, rocket launcher
+## Cops:      Glock, pump shotgun, AR-15 (issued by the department)
+## Convicts:  fists. Cubeburg Arms sells them a Glock, a sawed-off double
+##            barrel and a rocket launcher, plus ammo and body armour
 ##
 ## Models are low-poly: a handful of boxes and six-sided tubes with flat
 ## shading, baked into one mesh per gun (vertex colours, one draw call) and
@@ -12,12 +14,24 @@ extends RefCounted
 
 const LOADOUT := {
 	"cop": ["glock", "shotgun", "ar15"],
-	"robber": ["glock", "sawnoff", "rocket"],
+	"robber": ["fists"],
 }
+# Every weapon has a number, so other players can be told which one you hold
+const ALL := ["fists", "glock", "sawnoff", "rocket", "shotgun", "ar15"]
+# Cubeburg Arms: [id, price of the gun, rounds that come with it, price of a box of ammo, rounds in a box]
+const SHOP := [
+	["glock", 250, 51, 40, 51],
+	["sawnoff", 900, 20, 60, 20],
+	["rocket", 5000, 4, 800, 4],
+]
+const ARMOUR_PRICE := 350
+const LOCKPICK_PRICE := 200
 
 # pellets: projectiles per shot. clip: shots before a reload (0 = no reloading).
 # after: sound played a moment after the shot (racking the pump).
 const STATS := {
+	"fists": {"name": "Fists", "dmg": 16.0, "rate": 0.45, "auto": false, "ammo": 0, "spread": 0.0,
+		"kind": "melee", "pellets": 1, "range": 2.1, "sound": "punch", "refill": 0, "two_hand": false},
 	"glock": {"name": "Glock", "dmg": 30.0, "rate": 0.2, "auto": false, "ammo": 170, "spread": 0.007,
 		"kind": "hit", "pellets": 1, "range": 300.0, "sound": "glock", "refill": 85, "two_hand": false},
 	"shotgun": {"name": "Shotgun", "dmg": 13.0, "rate": 0.85, "auto": false, "ammo": 48, "spread": 0.045,
@@ -42,17 +56,27 @@ static var _meshes := {}
 static var _mat: StandardMaterial3D
 
 
-## A team's three guns, each a fresh copy (ammo is per player).
+## What a team starts with, each a fresh copy (ammo is per player).
 static func loadout(team: String) -> Array:
 	var r: Array = []
 	for id in LOADOUT[team]:
-		var w: Dictionary = STATS[id].duplicate()
-		w.id = id
-		w.clip = w.get("clip", 0)
-		w.reload = w.get("reload", 0.0)
-		w.loaded = w.clip
-		r.append(w)
+		r.append(make(id))
 	return r
+
+
+static func make(id: String, ammo := -1) -> Dictionary:
+	var w: Dictionary = STATS[id].duplicate()
+	w.id = id
+	w.clip = w.get("clip", 0)
+	w.reload = w.get("reload", 0.0)
+	w.loaded = w.clip
+	if ammo >= 0:
+		w.ammo = ammo
+	return w
+
+
+static func is_melee(w: Dictionary) -> bool:
+	return w.kind == "melee"
 
 
 static func material() -> StandardMaterial3D:

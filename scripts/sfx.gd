@@ -37,6 +37,10 @@ func _ready() -> void:
 	streams["door"] = _wav(_thunk(), false, 0.7)
 	streams["cash"] = _wav(_chime(), false, 0.6)
 	streams["throw"] = _wav(_whoosh(0.35, 1.8), false, 0.5)
+	# The story: punches, handcuffs, the police radio
+	streams["punch"] = _wav(_punch(), false, 0.75)
+	streams["cuffs"] = _wav(_clicks([[0.0, 4200.0, 2200.0], [0.09, 3600.0, 1900.0], [0.17, 4400.0, 2300.0], [0.42, 3900.0, 2000.0], [0.5, 4300.0, 2200.0]], 0.7), false, 0.6)
+	streams["radio"] = _wav(_radio(), false, 0.6)
 	# Engines: each recorded at a low and a high rpm; cars fade between the two
 	# and pitch them to the current rpm (see car.gd _engine_mix)
 	streams["eng_car_lo"] = _wav(_engine_fire(1500.0, 4, 10, [[115.0, 50.0, 1.0], [265.0, 90.0, 0.75], [640.0, 200.0, 0.3]], 0.35, 1600.0, 0.08, 1.3), true, 0.8)
@@ -439,6 +443,39 @@ func _tank_gun() -> PackedFloat32Array:
 		var env := (1.0 - exp(-t * 900.0))
 		s[i] = tanh((n * exp(-t * 260.0) * 1.2 + lp * 2.2 * exp(-t * 9.0) + sin(ph) * exp(-t * 3.5) * 1.3 + brown * 6.0 * exp(-t * 1.6)) * env * 1.9)
 	return _echo(_echo(s, 0.33, 0.3), 0.71, 0.18)
+
+
+## A fist landing: a dull low thud with a slap on top.
+func _punch() -> PackedFloat32Array:
+	var s := _buf(0.18)
+	var lp := 0.0
+	for i in s.size():
+		var t := float(i) / RATE
+		lp += _a(900.0) * (_rng.randf_range(-1.0, 1.0) - lp)
+		s[i] = sin(TAU * 95.0 * t) * exp(-t * 35.0) * 1.2 + lp * 2.5 * exp(-t * 70.0)
+	return s
+
+
+## Police radio: a burst of static, two beeps, more static.
+func _radio() -> PackedFloat32Array:
+	var s := _buf(0.75)
+	var bp := 0.0
+	var lp := 0.0
+	for i in s.size():
+		var t := float(i) / RATE
+		var n := _rng.randf_range(-1.0, 1.0)
+		lp += _a(3200.0) * (n - lp)
+		bp = lp - bp * 0.0
+		var stat := 0.0
+		if t < 0.12 or t > 0.58:
+			stat = (lp - _a(600.0) * lp) * 0.35
+		var beep := 0.0
+		if t >= 0.16 and t < 0.27:
+			beep = sin(TAU * 1250.0 * t)
+		elif t >= 0.32 and t < 0.48:
+			beep = sin(TAU * 1650.0 * t)
+		s[i] = stat + beep * 0.45
+	return s
 
 
 func _thunk() -> PackedFloat32Array:

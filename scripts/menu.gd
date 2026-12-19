@@ -42,7 +42,7 @@ func _build() -> void:
 	var title := _label(box, 72, Color(1.0, 0.85, 0.3))
 	title.text = "CUBEBURG"
 	var sub := _label(box, 20, Color(0.8, 0.85, 0.95))
-	sub.text = "Online: up to 6 players, 3 robbers against 3 cops. Uses Tailscale, or the same Wi-Fi."
+	sub.text = "Online: up to 6 players, 3 convicts against 3 cops, starting in a waiting room. Uses Tailscale, or the same Wi-Fi."
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sub.custom_minimum_size.x = 620
 
@@ -58,7 +58,7 @@ func _build() -> void:
 	trow.add_theme_constant_override("separation", 10)
 	box.add_child(trow)
 	var group := ButtonGroup.new()
-	for t in [["robber", "Robbers", Color(1.0, 0.5, 0.4)], ["cop", "Cops", Color(0.5, 0.7, 1.0)]]:
+	for t in [["robber", "Convicts", Color(1.0, 0.5, 0.4)], ["cop", "Cops", Color(0.5, 0.7, 1.0)]]:
 		var b := Button.new()
 		b.text = t[1]
 		b.toggle_mode = true
@@ -75,8 +75,8 @@ func _build() -> void:
 	var tinfo := _label(box, 16, Color(0.7, 0.78, 0.9))
 	tinfo.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	tinfo.custom_minimum_size.x = 620
-	tinfo.text = "Robbers: Glock, sawed-off shotgun, rocket launcher. Rob shops and people.\n" \
-		+ "Cops: Glock, pump shotgun, AR-15. Take out robbers to bust them and take their cash."
+	tinfo.text = "Convicts: out of prison with $60 and their fists. Mug, steal, rob, buy guns and cars.\n" \
+		+ "Cops: Glock, pump shotgun, AR-15. Answer the radio calls, cuff robbers and book them."
 	_set_team(team)
 
 	var solo := _button(box, "Play solo")

@@ -1,14 +1,21 @@
 extends CanvasLayer
-## On-screen display: money, wanted stars, health, weapon, prompts,
-## messages, robbery progress, minimap and the controls card.
+## On-screen display: money, wanted stars, health and armour, weapon,
+## prompts, messages, robbery progress, the police radio, the gun shop's
+## price list, minimap and the controls card.
 
 const HELP := """CONTROLS  (H to hide)
 WASD  move / drive        Shift  sprint
 Mouse  look / aim          Space  jump / handbrake
-Left click  shoot          Right click  aim
-1 2 3 / wheel  switch guns
+Left click  shoot / punch   Right click  aim
+1-4 / wheel  switch weapons
 E  rob a person (stand in front of them)
-Shops: walk in, aim at the clerk, keep aiming
+Shops: walk in, aim a gun at the clerk, keep aiming
+Houses: hold E at the front door to break in
+Cubeburg Arms: 1-5 buy guns, ammo, armour, lock pick
+Dealer / airfield: E buys, F steals
+X  hands up (give yourself up)
+Cops: hold E to cuff a robber who gave up,
+        F puts them in the car, drive to BOOKING
 F  get in / out of cars, planes, jets and tanks
 Plane:  Shift more power, Ctrl less power
         W up, S down, A/D turn, Q/E rudder
@@ -38,6 +45,9 @@ var _map_frame := 0
 var shown_money := 0.0
 var online_l: Label
 var _online_t := 0.0
+var armour_bar: ProgressBar
+var radio_l: Label
+var shop_l: Label
 
 
 func _ready() -> void:
@@ -65,13 +75,6 @@ func _ready() -> void:
 	team_l = _label(root, 22, Color.WHITE)
 	team_l.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	_place(team_l, Vector2(30, -150), Vector2(500, 32))
-	if Net.my_team == "cop":
-		team_l.text = "POLICE"
-		team_l.add_theme_color_override("font_color", Color(0.45, 0.65, 1.0))
-	else:
-		team_l.text = "ROBBER"
-		team_l.add_theme_color_override("font_color", Color(1.0, 0.45, 0.35))
-	team_l.visible = Net.active or Net.my_team == "cop"
 
 	health_bar = ProgressBar.new()
 	health_bar.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
@@ -84,6 +87,31 @@ func _ready() -> void:
 	health_bar.add_theme_stylebox_override("fill", fill)
 	health_bar.add_theme_stylebox_override("background", bg)
 	root.add_child(health_bar)
+
+	armour_bar = ProgressBar.new()
+	armour_bar.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_place(armour_bar, Vector2(30, -44), Vector2(300, 10))
+	armour_bar.show_percentage = false
+	var afill := StyleBoxFlat.new()
+	afill.bg_color = Color(0.35, 0.6, 1.0)
+	armour_bar.add_theme_stylebox_override("fill", afill)
+	armour_bar.add_theme_stylebox_override("background", bg)
+	root.add_child(armour_bar)
+
+	radio_l = _label(root, 22, Color(1.0, 0.62, 0.55))
+	radio_l.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_place(radio_l, Vector2(-450, 44), Vector2(900, 30))
+	radio_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+	shop_l = _label(root, 22, Color(1, 0.92, 0.8))
+	shop_l.set_anchors_preset(Control.PRESET_CENTER_LEFT)
+	_place(shop_l, Vector2(30, -150), Vector2(440, 300))
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.08, 0.05, 0.04, 0.8)
+	sb.set_content_margin_all(16)
+	sb.set_corner_radius_all(8)
+	shop_l.add_theme_stylebox_override("normal", sb)
+	shop_l.visible = false
 
 	weapon_l = _label(root, 24, Color.WHITE)
 	weapon_l.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
@@ -218,7 +246,21 @@ func _process(delta: float) -> void:
 	money_l.text = "$%s" % _commas(int(shown_money))
 	var s := Game.stars()
 	var flash := Game.now() - Game.last_crime < 3.0 and int(Game.now() * 4.0) % 2 == 0
-	if Net.my_team == "cop":
+	var lobby: bool = Net.active and Net.phase == "lobby"
+	team_l.text = "POLICE" if Net.my_team == "cop" else "CONVICT"
+	team_l.add_theme_color_override("font_color", Color(0.45, 0.65, 1.0) if Net.my_team == "cop" else Color(1.0, 0.45, 0.35))
+	money_l.visible = not lobby
+	stars_l.visible = not lobby
+	armour_bar.visible = Game.armour > 0.0
+	armour_bar.value = Game.armour
+	var story = Game.story
+	radio_l.text = story.dispatch_line() if story and Net.my_team == "cop" else ""
+	shop_l.visible = story != null and story.started and story.in_gun_shop()
+	if shop_l.visible:
+		shop_l.text = story.shop_menu()
+	if lobby:
+		stars_l.text = ""
+	elif Net.my_team == "cop":
 		stars_l.text = "ON DUTY"
 		stars_l.add_theme_color_override("font_color", Color(0.45, 0.65, 1.0))
 	else:
@@ -242,6 +284,8 @@ func _process(delta: float) -> void:
 		var w: Dictionary = p.weapon()
 		if p.reloading > 0.0:
 			weapon_l.text = "%s   reloading   %d" % [w.name, w.ammo]
+		elif w.kind == "melee":
+			weapon_l.text = w.name
 		elif w.clip > 0:
 			weapon_l.text = "%s   %s   %d" % [w.name, "▮".repeat(w.loaded) + "▯".repeat(w.clip - w.loaded), w.ammo]
 		else:

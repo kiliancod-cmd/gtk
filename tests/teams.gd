@@ -3,6 +3,7 @@ extends Node
 ## Run:  godot --path . res://tests/teams.tscn           (add --headless to skip rendering)
 ## Pass  -- shots  after the scene to also save close-ups of the guns to user://shots/
 
+const Weapons = preload("res://scripts/weapons.gd")
 var shots := false
 
 
@@ -23,6 +24,10 @@ func _ready() -> void:
 func _play(team: String) -> void:
 	var p = Game.player
 	p.health = 100000.0
+	if team == "robber":
+		# Convicts start with their fists: buy the robber guns first
+		for id in ["glock", "sawnoff", "rocket"]:
+			p.add_weapon(id, Weapons.STATS[id].refill)
 	var names: Array = p.weapons.map(func(w): return w.name)
 	print("[team] %s guns: %s  spawn=%s  start car police=%s" % [team, ", ".join(names), p.global_position.snapped(Vector3.ONE), _start_car_police(p)])
 	# Face the nearest building and fire every gun at it
@@ -37,9 +42,11 @@ func _play(team: String) -> void:
 	Game.cam_rig.yaw = atan2(-to.x, -to.z)
 	Game.cam_rig.pitch = -0.05
 	await _wait(0.3)
-	for i in 3:
+	for i in p.weapons.size():
 		p._select(i)
 		var w: Dictionary = p.weapon()
+		if Weapons.is_melee(w):
+			continue
 		var a0: int = w.ammo
 		var shots_fired := 0
 		for k in 3:
