@@ -37,6 +37,7 @@ var health := 100.0
 var wrecked := false
 var max_speed := 30.0       # roughly; used by the AI and the HUD
 var siren_t := 0.0
+var siren_on := false          # a cop player switched the siren and lights on (Q)
 var smoke_t := 0.0
 # Drivetrain
 var spec: Dictionary
@@ -176,6 +177,10 @@ func _physics_process(delta: float) -> void:
 				thr = Input.get_axis("back", "forward")
 				steer_in = Input.get_axis("right", "left")
 				hand = Input.is_action_pressed("handbrake")
+				if police and Net.my_team == "cop" and Input.is_action_just_pressed("siren"):
+					siren_on = not siren_on
+					net_send_once = true
+					Game.say("Siren on" if siren_on else "Siren off")
 			"ai":
 				var r := _ai_traffic(delta)
 				thr = r.x
@@ -191,12 +196,7 @@ func _physics_process(delta: float) -> void:
 	if _near:
 		_animate(delta)
 	_sound(delta)
-	if police and not wrecked:
-		siren_t += delta
-		var on := driver == "police" and Game.stars() > 0
-		var flip := int(siren_t * 6.0) % 2 == 0
-		model.beacons[0].visible = on and flip
-		model.beacons[1].visible = on and not flip
+	_beacons(delta)
 	if health < 35.0 and not wrecked:
 		smoke_t -= delta
 		if smoke_t <= 0.0:
@@ -317,8 +317,9 @@ func _drive(thr: float, steer_in: float, hand: bool, delta: float) -> void:
 	if gear == 1 and thr > 0.85 and v_long < 9.0 and sports:
 		wheelspin = 1.0 - v_long / 9.0
 	# Steering: real steering angle, smaller at speed; turning limited by grip
-	var max_angle: float = lerpf(spec.steer, 0.09, clampf(absf(v_long) / 35.0, 0.0, 1.0))
-	steer = move_toward(steer, steer_in, 2.6 * delta)
+	var max_angle := _max_angle(v_long)
+	# The player's car answers the wheel a little quicker than the traffic
+	steer = move_toward(steer, steer_in, (3.2 if driver == "player" else 2.6) * delta)
 	var yaw_rate := v_long * tan(steer * max_angle) / wheelbase
 	var grip: float = spec.grip
 	if hand:
@@ -450,7 +451,7 @@ func _animate(delta: float) -> void:
 		return
 	# Wheels roll with the car, the front ones steer
 	var spin := speed / wheel_r * delta
-	var max_angle: float = lerpf(spec.steer, 0.09, clampf(absf(speed) / 35.0, 0.0, 1.0))
+	var max_angle := _max_angle(speed)
 	for w in model.wheels:
 		var extra := wheelspin * 30.0 * delta if not w.front else 0.0
 		w.spin.rotate_x(-spin - extra)
@@ -507,7 +508,7 @@ func _sound(delta: float) -> void:
 					Sfx.play("pop", global_transform * model.exhaust[randi() % model.exhaust.size()], -10.0, randf_range(0.85, 1.2), 5.0)
 	skid.stream_paused = not (skidding and _near)
 	if siren:
-		siren.stream_paused = not (driver == "police" and Game.stars() > 0)
+		siren.stream_paused = not siren_active()
 
 
 ## Two engine recordings, one made at low rpm and one at high rpm, are pitched to
@@ -940,6 +941,39 @@ func leave() -> void:
 	net_send_once = true
 
 
+## How far the front wheels turn at this speed. The player's car turns a
+## touch sharper (6% more lock, and a bit more left at high speed).
+func _max_angle(v: float) -> float:
+	var t := clampf(absf(v) / 35.0, 0.0, 1.0)
+	if driver == "player":
+		return lerpf(spec.steer * 1.06, 0.1, t)
+	return lerpf(spec.steer, 0.09, t)
+
+
+## AI police on a chase, or a cop player who switched them on.
+func siren_active() -> bool:
+	return police and not wrecked and (siren_on or (driver == "police" and Game.stars() > 0))
+
+
+func _beacons(delta: float) -> void:
+	if not police or wrecked:
+		return
+	siren_t += delta
+	var on := siren_active()
+	var flip := int(siren_t * 6.0) % 2 == 0
+	model.beacons[0].visible = on and flip
+	model.beacons[1].visible = on and not flip
+
+
+## Online: the siren switch rides along with the car's position.
+func net_aux() -> Vector2:
+	return Vector2(1.0 if siren_on else 0.0, 0.0)
+
+
+func net_aim(aux: Vector2) -> void:
+	siren_on = aux.x > 0.5
+
+
 func exit_point() -> Vector3:
 	return global_position - global_transform.basis.x * 2.2 + Vector3.UP * 0.3
 
@@ -1026,7 +1060,7 @@ func _net_follow(delta: float) -> void:
 	var yaw_rate := wrapf(yaw - _net_yaw, -PI, PI) / maxf(delta, 0.001)
 	_net_yaw = yaw
 	if absf(speed) > 1.0:
-		var max_angle: float = lerpf(spec.steer, 0.09, clampf(absf(speed) / 35.0, 0.0, 1.0))
+		var max_angle := _max_angle(speed)
 		steer = clampf(atan(yaw_rate * wheelbase / speed) / max_angle, -1.0, 1.0)
 	gear = -1 if speed < -0.3 else 1
 	if gear > 0:
@@ -1039,5 +1073,6 @@ func _net_follow(delta: float) -> void:
 	engine_on = not wrecked and (driver == "remote" or absf(speed) > 0.5)
 	_animate(delta)
 	_sound(delta)
+	_beacons(delta)
 	if absf(speed) > 4.0 and not wrecked:
 		_run_over(-global_transform.basis.z)

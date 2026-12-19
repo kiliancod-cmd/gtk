@@ -308,6 +308,50 @@ func seat_suspects() -> bool:
 	return true
 
 
+# ---------------------------------------------------------------- Rusty's Auto (selling stolen cars)
+
+## What Rusty pays for this car (0: he won't take it). Stolen cars only, and
+## only a small part of what it's worth; less the more banged up it is.
+func chop_price(v: Node3D) -> int:
+	if v == null or not v.has_meta("stolen") or v.has_method("is_plane") or v.has_method("is_tank"):
+		return 0
+	var base := 500 if v.get("police") else (1400 if v.get("sports") else 350)
+	var hp: float = clampf(float(v.get("health")) / 100.0, 0.3, 1.0)
+	return int(roundf(base * hp / 10.0)) * 10
+
+
+## In a car at Rusty's: the hint line.
+func vehicle_hint() -> String:
+	var p := Game.player
+	if not started or p == null or p.vehicle == null or not Game.city.in_chop(p.vehicle.global_position):
+		return ""
+	if Net.my_team == "cop":
+		return "Rusty's Auto Repair. Rusty gives you a nervous smile."
+	var price := chop_price(p.vehicle)
+	if price <= 0:
+		return "Rusty only buys stolen cars. This one's clean."
+	if absf(p.vehicle.speed) > 1.0:
+		return "Rusty's Auto: stop the car to sell it"
+	return "E  sell this stolen car to Rusty for $%d" % price
+
+
+## E in a car at Rusty's: sell it. The car is gone, you're on foot with the cash.
+func vehicle_interact() -> bool:
+	var p := Game.player
+	if vehicle_hint().begins_with("E  ") == false:
+		return false
+	var v: Node3D = p.vehicle
+	var price := chop_price(v)
+	p.exit_vehicle()
+	if Net.active:
+		Net.remove_vehicle(v)
+	v.queue_free()
+	Sfx.play("clang", p.global_position, -4.0, 0.8, 8.0)
+	Game.add_money(price, "Rusty took the car off your hands")
+	Game.say("\"Pleasure doing business. I never saw you.\"")
+	return true
+
+
 ## A robber is getting into v: is that a theft?
 func entering(v: Node3D) -> void:
 	if Net.my_team != "robber":
@@ -733,7 +777,14 @@ func dispatch(text: String, pos: Vector3, who := "", peer := 0, follow: Node3D =
 	if dispatch_hook.is_valid():
 		dispatch_hook.call()
 	Sfx.play_ui("radio", -2.0)
-	Game.say("RADIO: %s, %s%s" % [text, place, (". Suspect: " + who) if who != "" else ""])
+	# peer > 0: a real player did it, not one of the city's AI crooks. Say so loud.
+	var real := peer > 0
+	if real:
+		Game.say("RADIO: REAL PLAYER %s is committing a crime! %s, %s" % [who.to_upper(), text, place])
+		if Game.hud:
+			Game.hud.flash_alert("REAL PLAYER: %s\n%s" % [who, text])
+	else:
+		Game.say("RADIO: %s, %s%s" % [text, place, (". Suspect: " + who + " (AI)") if who != "" else ""])
 	for inc in incidents:
 		if inc.pos.distance_to(pos) < 45.0 and inc.peer == peer:
 			inc.text = text
@@ -741,8 +792,9 @@ func dispatch(text: String, pos: Vector3, who := "", peer := 0, follow: Node3D =
 			inc.pos = pos
 			inc.t = Game.now()
 			return
-	var inc := {"text": text, "place": place, "pos": pos, "t": Game.now(), "peer": peer, "who": who, "follow": follow}
-	var red := Color(1.0, 0.25, 0.2)
+	var inc := {"text": text, "place": place, "pos": pos, "t": Game.now(), "peer": peer, "who": who, "follow": follow, "real": real}
+	# Real players get a purple beam, AI crooks a red one
+	var red := Color(0.75, 0.3, 1.0) if real else Color(1.0, 0.25, 0.2)
 	inc.beam = _beam(red)
 	inc.label = Label3D.new()
 	inc.label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -751,7 +803,7 @@ func dispatch(text: String, pos: Vector3, who := "", peer := 0, follow: Node3D =
 	inc.label.pixel_size = 0.0011
 	inc.label.font_size = 30
 	inc.label.outline_size = 9
-	inc.label.modulate = Color(1, 0.55, 0.5)
+	inc.label.modulate = Color(0.85, 0.6, 1.0) if real else Color(1, 0.55, 0.5)
 	Game.world.add_child(inc.label)
 	inc.marker = Game.box(Vector3(14, 1, 14), Vector3.ZERO, red, Game.world, true)
 	inc.marker.layers = MAP_LAYER
@@ -798,7 +850,10 @@ func _update_incidents() -> void:
 			continue
 		inc.beam.global_position = inc.pos + Vector3.UP * 110.0
 		inc.label.global_position = inc.pos + Vector3.UP * 4.0
-		inc.label.text = "%s\n%d m" % [inc.text.to_upper(), int(d)]
+		if inc.get("real", false):
+			inc.label.text = "PLAYER %s\n%s\n%d m" % [str(inc.who).to_upper(), inc.text.to_upper(), int(d)]
+		else:
+			inc.label.text = "%s\n%d m" % [inc.text.to_upper(), int(d)]
 		inc.marker.global_position = Vector3(inc.pos.x, 60.0, inc.pos.z)
 
 
@@ -809,6 +864,8 @@ func dispatch_line() -> String:
 	var inc: Dictionary = incidents[incidents.size() - 1]
 	var me := Game.player_body().global_position
 	var d := Vector2(me.x - inc.pos.x, me.z - inc.pos.z).length()
+	if inc.get("real", false):
+		return "RADIO   REAL PLAYER %s:  %s   %s   %d m" % [str(inc.who).to_upper(), inc.text, inc.place, int(d)]
 	return "RADIO   %s   %s   %d m" % [inc.text, inc.place, int(d)]
 
 

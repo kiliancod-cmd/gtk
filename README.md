@@ -41,7 +41,9 @@ A voxel open-world game made with [Godot 4.8](https://godotengine.org). You walk
 | Every key in the game | F1 |
 | Sit or lie down | E next to a bench, chair, stool, sofa or bed (E, Space or a step gets you up) |
 | Show / hide controls | H |
-| Free the mouse | Esc (click to grab it again) |
+| Sell a stolen car (convicts) | Drive it into Rusty's Auto, stop, press E |
+| Siren and lights (cops, in a police car) | Q |
+| Game menu: settings, back to the main menu, quit | Esc |
 
 **Flying:** Shift gives more power, Ctrl less. Like a real control stick, S pulls the nose up and W pushes it down; A/D bank left and right (let go and the wings level out), Q/E rudder. The mouse only moves the camera, so you can look around while you fly; it swings back behind the plane after a couple of seconds. Left click fires rockets. Give it full power on the runway, then hold S to take off. Press F in the air to bail out with a parachute.
 
@@ -66,7 +68,7 @@ In the start menu you pick a side. It counts online (up to 3 convicts against up
 - **Burglary:** houses have a front door. Hold E there to break in and grab what's inside ($80–420). The house alarm may go off (less often with a lock pick), or a neighbour may call it in. The same house is empty for a while afterwards.
 - **Locked cars:** parked cars that aren't yours are locked. F starts picking the lock: a pin slides back and forth, and you press F each time it is in the green zone, three times in a row. Every hit makes the pin faster, and a miss can set off the car alarm (which brings the police). A lock pick from Cubeburg Arms makes the green zone bigger, needs only two hits and sets off fewer alarms. Once you're in, that car stays unlocked for you.
 - **Plate checks:** the police remember stolen cars. Drive one past a police officer or patrol car while nobody is looking for you and they start checking your plate (a bar shows how far they've got). They need about 3 seconds within 30 m with a clear view; if you get out of sight first, the check runs down again. If they finish, the car is reported stolen and they come after you. Cars you bought are never a problem.
-- **Carjacking and car theft:** F next to a car with a driver throws them out. Taking a parked car, a police cruiser, a plane or something off the dealer's lot gets reported.
+- **Carjacking and car theft:** F next to a car with a driver throws them out, but only once it has (almost) stopped: a moving car's doors stay shut, so wait for a red light or a jam. Taking a parked car, a police cruiser, a plane or something off the dealer's lot gets reported.
 - **Seen by a cop:** if a police officer or a passing cruiser sees you picking a lock or pulling someone out of their car, they come to arrest you. Officers who come for an arrest don't shoot: they run up and grab you, and if they hold on for a second and a half you're busted. Run, or fight back, but shooting at them (or 3 stars or more) turns it back into a gunfight.
 - **Cubeburg Realty** (the estate agent, R on the map): the only place to buy a hideout. Stand inside and press 1 to 3.
 - **Hideouts:** three places in the city are for sale, for convicts only, each furnished in its own style:
@@ -74,7 +76,8 @@ In the start menu you pick a side. It counts online (up to 3 convicts against up
   - **Downtown Loft** ($15,000): a brick warehouse with factory windows, a water tank and a fire escape. Inside: steel beams, a leather L-sofa facing a big TV, a kitchen island with bar stools, a pool table, a bar with a neon sign, a sleeping deck up a staircase, and turntables with speakers.
   - **Hillside Villa** ($45,000): a modern house with a glass front and a deep roof. A living room with an L-shaped sofa around the fireplace and a TV on a low cabinet, a dining room with a table for six under a chandelier, a bedroom and a kitchen. Out the back: a pool, loungers, umbrellas, a hot tub, a barbecue and palm trees.
 
-  The door shows whether it's for sale. Each one is yours until you leave the game, even if you're busted, and online everyone sees whose it is. Inside, the heat comes off you much faster, and the stash sells four made-up drugs: **Green** ($40, heals you, slows you down a bit), **Rush** ($150, you run much faster), **Numb** ($250, bullets hurt half as much) and **Rainbow** ($400, the world melts and you jump like a cat). Each lasts under a minute and bends the screen in its own way. Four doses within two minutes is an overdose.
+  Each hideout has a real front door that stays locked: nobody gets inside a place that hasn't been bought. Once it's yours the door swings open when you walk up to it (a friend right behind you can slip in too) and shuts after you; everyone else finds it locked. The sign by the door shows whether it's for sale. Each one is yours until you leave the game, even if you're busted, and online everyone sees whose it is. Inside, the heat comes off you much faster, and the stash sells four made-up drugs: **Green** ($40, heals you, slows you down a bit), **Rush** ($150, you run much faster), **Numb** ($250, bullets hurt half as much) and **Rainbow** ($400, the world melts and you jump like a cat). Each lasts under a minute and bends the screen in its own way. Four doses within two minutes is an overdose.
+- **Rusty's Auto** (S on the map), a run-down garage on the grass north of the city: drive a stolen car inside or onto the yard in front, stop, and press E. Rusty pays a small sum, no questions asked: about $350 for an everyday car, $500 for a police cruiser, $1,400 for a sports car, less if it's banged up. The car is gone and you're on foot with the cash. He doesn't take cars you bought.
 - **Street dealers:** three drug dealers in purple hoodies stand on street corners (D on the map). They sell the same four drugs to convicts at one and a half times the hideout price, but a cop who sees the deal calls it in. A cop can bust a dealer with E for $250; a new one turns up later.
 - **Cubeburg Aviation** (A on the map), just outside the airfield entrance: buy a **Trainer** ($18,000), **Tourer** ($25,000) or the faster **Sport** ($40,000). If you rent a hangar bay with room in it, the plane goes straight into your bay; otherwise it waits on one of the two stands on the apron behind the shop, facing the runway.
 - **Private hangar** at the airfield, just inside the main entrance: rent a bay for $20,000 (anyone can), then buy a **Trainer** ($18,000), **Tourer** ($25,000) or the faster **Sport** ($40,000). Your bay holds four planes. Roll one out, fly it, park it back inside and put it away. Planes in your bay are safe when you're busted; planes left outside are gone.
@@ -86,7 +89,8 @@ In the start menu you pick a side. It counts online (up to 3 convicts against up
 
 **Cops.** Patrol the city and listen to the radio:
 
-- **Calls:** every gunshot, robbery, burglary or theft by a convict comes over the radio with its street corner ("Armed robbery, Oak Ave & 5th St"). A red beam of light marks the spot in the city and on the minimap, with the distance shown. Calls fade after a while or once you get there.
+- **Calls:** every gunshot, robbery, burglary or theft by a convict comes over the radio with its street corner ("Armed robbery, Oak Ave & 5th St"). A red beam of light marks the spot in the city and on the minimap, with the distance shown. Calls fade after a while or once you get there. When the crime was committed by a **real player** (not one of the city's AI crooks), the call says so loud and clear: a purple banner "REAL PLAYER: name", a purple beam, and "PLAYER name" over the spot.
+- **Siren:** in a police car, Q switches the siren and the flashing lights on and off. Everyone online hears and sees it.
 - **Arrests:** a convict who has put their hands up, or who is badly hurt, can be handcuffed: hold E next to them. They walk behind you. Next to a car, F puts them in the back seat. Drive them to the yellow **booking bay** behind the police station (a blue beam shows the way). Booking pays half their cash plus $400 and $200 per wanted star. You can also shoot convicts if you have to: that pays half their cash plus $150 and $100 per star.
 - **Interrogation:** a convict you book doesn't go straight back to the prison gate. They sit in the interrogation room at the jail for 40 seconds first. Press E at the booking bay to go in after them, then 1 to 4: **slap** them, shine the **desk lamp** in their face, play **loud music**, or **offer a deal** (only works once they're cracking). Each one wears down how long they hold out; the convict taps Space to hold out longer. If they talk before the time runs out, you get a bonus of $300 plus $150 per star they had. It's all slapstick, nobody gets hurt. This is why an arrest pays better than a kill. The exit sign takes you back to the station.
 - **No convicts online?** The radio still sends you after AI suspects (muggings, shots fired, armed robberies). Point your gun at one and they usually give up. Cuff them and bring them in for $350, then question them for $150 more.
@@ -114,6 +118,9 @@ What is shared: every player (dressed for their team, with a name tag and a mark
 
 ## What's in it
 
+- **Item bar:** along the bottom of the screen, one slot per gun you carry (a picture of the gun, its number key and the rounds left; the one in your hands is lit up), then your gear: body armour (with how much is left), the lock pick, and a cop's handcuffs.
+- **Game menu (Esc):** resume, settings, the key list, back to the main menu (online, that leaves the game) or quit. Alone, the game pauses behind it. Settings: volume, mouse sensitivity, field of view, invert mouse up/down, full screen, shadows (turn them off for more speed) and a frames-per-second counter. They are remembered.
+- **Driving:** cars steer a little more sharply and answer the wheel a bit faster than the traffic does. Thirteen parked cars wait at the curbs around town (eight everyday cars, five sports cars), the same ones for every player online.
 - **Take a seat:** sit on any of the 400-odd benches in town, and on the chairs, stools and sofas in the hideouts; lie down on the beds and the villa's sun loungers. Press E next to one, and E, Space or a step to get up. Other players see you sitting or lying there.
 - **Maps:** the minimap turns with you and shows the important places as lettered badges: gun shops (G), the car dealer (C), the estate agent (R), the plane shop (A), the hangar (H), the hideouts (P, gold when it's yours), drug dealers (D), the police station, clinic, prison and air base. Shops you can hold up are green dots, and convicts also see the houses they can break into. The places that matter most stay pinned to the edge when they're off the minimap. Press **M** for a map of the whole city with names, a legend, the other players and, for cops, the radio calls. Press **F1** for every key in the game.
 - **Places:** Cubeburg Prison west of the city, with walls, watchtowers and a road into town. The police station with its car park and booking bay, the Cubeburg Motors car dealer, two Cubeburg Arms gun shops, and the clinic. Every street has a name, so the radio can tell cops where to go.
@@ -158,12 +165,15 @@ scripts/tank.gd       tank
 scripts/camera_rig.gd third-person / chase camera
 scripts/hud.gd        HUD, minimap, big map (M), every key (F1), messages
 scripts/map_icons.gd  landmark icons on the minimap and the big map
+scripts/item_bar.gd   the item bar along the bottom: your guns (pictures of the real models), armour, lock pick, handcuffs
+scripts/pause_menu.gd the Esc game menu and its settings
 scripts/sfx.gd        sound effects synthesized in code, and playback
 scripts/store.gd      walk-in shops and clerk hold-ups
 scripts/net.gd        online play: hosting, joining, keeping players in sync
 scripts/remote_player.gd  other players as seen on your screen
 scripts/menu.gd       start menu (menu.tscn is the first scene)
 tests/smoke.tscn      automated test that plays through the main features
+tests/round11.tscn    moving cars can't be hijacked, locked hideout doors, parked cars, Rusty's Auto, the siren, "real player" radio calls, the item bar, the Esc menu and its settings
 tests/story.tscn      a convict's career (add  -- cop  for a cop's shift: radio call, arrest, the drive to the station, booking, interrogation, busting a dealer, the AR-15)
 tests/life.tscn       lock picking, a cop who sees it, the soldiers, the airfield fence, the estate agent, a hideout and its stash, a street dealer, the plane shop, the hangar, plane controls, the big map and key list, sitting and lying down, police plate checks
 tests/perf.tscn       timing check: load time and the cost of explosions and collapses

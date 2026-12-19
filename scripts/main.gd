@@ -69,8 +69,19 @@ func _ready() -> void:
 	# A few more sports cars parked along the curbs around town
 	var k := 0
 	for spot in [Vector2i(2, 3), Vector2i(9, 2), Vector2i(4, 9), Vector2i(10, 8), Vector2i(7, 11)]:
-		var p: Vector3 = city.intersection(spot) + Vector3(-4.5, 0.3, 12.0)
+		var p: Vector3 = city.intersection(spot) + Vector3(-5.0, 0.3, 12.0)   # tight against the curb, clear of the lane
 		_net_register(_spawn_car(p, "none", false, true, Car.SPORTS_COLORS[(k * 3 + 1) % Car.SPORTS_COLORS.size()], (k + 1) % 2), "park%d" % k)
+		k += 1
+	# And some everyday cars at the curbs, both sides of the street (the same
+	# ones for every player online: fixed colours and models)
+	var everyday := [[Vector2i(1, 4), 1], [Vector2i(3, 1), -1], [Vector2i(5, 4), 1], [Vector2i(6, 9), -1],
+		[Vector2i(8, 5), 1], [Vector2i(11, 3), -1], [Vector2i(2, 11), 1], [Vector2i(9, 10), -1]]
+	for e in everyday:
+		var side: int = e[1]
+		var p: Vector3 = city.intersection(e[0]) + Vector3(-5.0 * side, 0.3, 14.0 * side)
+		var c := _spawn_car(p, "none", false, false, Car.COLORS[(k * 7) % Car.COLORS.size()], k % Car.Model.STYLES)
+		c.rotation.y = PI if side > 0 else 0.0     # facing the way the traffic goes on that side
+		_net_register(c, "park%d" % k)
 		k += 1
 	for i in PEDS:
 		_spawn_ped(_random_corner_far(0.0, 140.0))
@@ -94,6 +105,12 @@ func _ready() -> void:
 		_spawn_soldier(s)
 	for s in city.dealer_posts:
 		_spawn_dealer(s)
+	# Rusty himself, at his workbench
+	var rusty := NPC.new()
+	rusty.role = "clerk"
+	rusty.position = city.chop_guy[0]
+	add_child(rusty)
+	rusty.model.rotation.y = city.chop_guy[1]
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	Game.say("Welcome to Cubeburg")
 	if Net.team_switched:
@@ -176,7 +193,8 @@ func _environment() -> void:
 	sun.rotation = Vector3(deg_to_rad(-52), deg_to_rad(35), 0)
 	sun.light_energy = 1.5
 	sun.light_color = Color(1.0, 0.96, 0.88)
-	sun.shadow_enabled = true
+	sun.shadow_enabled = Game.opt("shadows")
+	Game.sun = sun
 	# Two shadow cascades instead of four: half the shadow drawing, looks the same
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_split_1 = 0.25
@@ -186,9 +204,9 @@ func _environment() -> void:
 
 
 func _unhandled_input(e: InputEvent) -> void:
-	if e is InputEventKey and e.pressed and e.physical_keycode == KEY_ESCAPE:
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	elif e is InputEventMouseButton and e.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+	# Esc opens the game menu (pause_menu.gd); a click grabs the mouse again
+	if e is InputEventMouseButton and e.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED \
+			and not (Game.hud and Game.hud.menu_open()):
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 

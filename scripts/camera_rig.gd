@@ -27,7 +27,7 @@ func _ready() -> void:
 	add_child(spring)
 	cam = Camera3D.new()
 	cam.cull_mask &= ~(1 << 10)   # layer 11 holds minimap-only markers
-	cam.fov = 70.0
+	cam.fov = float(Game.opt("fov"))
 	cam.far = 1500.0
 	cam.current = true
 	spring.add_child(cam)
@@ -57,12 +57,15 @@ func chase_mode() -> bool:
 
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		# Mouse sensitivity and up/down inverting come from the options (Esc menu)
+		var s: float = Game.opt("sens")
+		var dy: float = e.relative.y * (-1.0 if Game.opt("invert_y") else 1.0)
 		if chase_mode():
-			look_yaw = wrapf(look_yaw - e.relative.x * 0.0035, -PI, PI)
-			look_pitch = clampf(look_pitch - e.relative.y * 0.0035, -1.2, 0.9)
+			look_yaw = wrapf(look_yaw - e.relative.x * 0.0035 * s, -PI, PI)
+			look_pitch = clampf(look_pitch - dy * 0.0035 * s, -1.2, 0.9)
 		else:
-			yaw -= e.relative.x * 0.0025
-			pitch = clampf(pitch - e.relative.y * 0.0025, -1.35, 0.7)
+			yaw -= e.relative.x * 0.0025 * s
+			pitch = clampf(pitch - dy * 0.0025 * s, -1.35, 0.7)
 		mouse_idle = 0.0
 
 

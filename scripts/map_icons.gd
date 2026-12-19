@@ -9,6 +9,7 @@ const KINDS := {   # kind: [colour, letter, name in the legend]
 	"realty": [Color(0.3, 0.85, 0.5), "R", "Cubeburg Realty (hideouts)"],
 	"planes": [Color(0.4, 0.75, 1.0), "A", "Cubeburg Aviation (planes)"],
 	"hangar": [Color(0.55, 0.62, 0.9), "H", "Private hangar"],
+	"chop": [Color(0.8, 0.5, 0.25), "S", "Rusty's Auto (sell stolen cars)"],
 	"property": [Color(0.7, 0.45, 0.95), "P", "Hideout (gold: yours)"],
 	"drugs": [Color(0.95, 0.3, 0.75), "D", "Drug dealer"],
 	"shop": [Color(0.35, 0.78, 0.35), "$", "Shop (hold-up)"],
@@ -18,7 +19,7 @@ const KINDS := {   # kind: [colour, letter, name in the legend]
 	"base": [Color(0.5, 0.6, 0.3), "M", "Air base (guarded)"],
 }
 const HOUSE := Color(0.85, 0.7, 0.5)
-const EDGE_KINDS := ["guns", "cars", "realty", "planes", "property", "drugs", "police", "clinic"]
+const EDGE_KINDS := ["guns", "cars", "realty", "planes", "property", "drugs", "police", "clinic", "chop"]
 
 var full := false             # the big map: north up, fixed area
 var world_center := Vector2.ZERO

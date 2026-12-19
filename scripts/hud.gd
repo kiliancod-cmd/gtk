@@ -6,6 +6,8 @@ extends CanvasLayer
 ## icons, the big map (M), the short controls card (H) and every key (F1).
 
 const MapIcons = preload("res://scripts/map_icons.gd")
+const ItemBar = preload("res://scripts/item_bar.gd")
+const PauseMenu = preload("res://scripts/pause_menu.gd")
 
 const HELP := """CONTROLS  (H to hide)     F1  every key     M  map
 WASD  move / drive        Shift  sprint
@@ -30,7 +32,9 @@ Plane:  Shift more power, Ctrl less power
 Jet:  like the plane; full power = afterburner
         Left click cannon, right click missiles
 Tank:  WASD drive, mouse aims the gun, click fires
-Esc  free the mouse"""
+Stolen car? Sell it at Rusty's Auto (S on the map): E
+Cops in a police car: Q  siren and lights
+Esc  game menu (settings, main menu)"""
 
 ## Every key, for the F1 screen: two columns of [heading, [key, what]...].
 const KEYS := [
@@ -38,7 +42,8 @@ const KEYS := [
 		["ON FOOT", [["W A S D", "move"], ["Shift", "sprint"], ["Space", "jump"], ["Mouse", "look and aim"],
 			["Left click", "shoot / punch (hold for the AR-15)"], ["Right click", "aim"], ["1 to 5, wheel", "switch weapons"],
 			["F", "get in / out of a car, plane, jet or tank"], ["E at a seat or bed", "sit or lie down (E or a step: get up)"]]],
-		["CARS", [["W / S", "gas / brake, hold S to reverse"], ["A / D", "steer"], ["Space", "handbrake"], ["F", "get out"]]],
+		["CARS", [["W / S", "gas / brake, hold S to reverse"], ["A / D", "steer"], ["Space", "handbrake"], ["F", "get out"],
+			["Q", "cops: siren and lights on / off"], ["E at Rusty's Auto", "convicts: sell a stolen car"]]],
 		["PLANES AND JETS", [["Shift / Ctrl", "more / less power"], ["S / W", "nose up / nose down"], ["A / D", "bank left / right"],
 			["Q / E", "rudder"], ["Arrow up / down", "nose down / up too"], ["Mouse", "look around"],
 			["Left click", "rockets (jet: cannon)"], ["Right click", "jet: missiles"], ["F", "bail out (jet: eject)"]]],
@@ -54,7 +59,7 @@ const KEYS := [
 		["SHOPS AND PLACES", [["1 to 5", "Cubeburg Arms: guns, ammo, armour, lock pick"], ["E / F", "car dealer: buy / steal"],
 			["1 to 3", "Cubeburg Realty: buy a hideout"], ["1 to 3", "Cubeburg Aviation: buy a plane"],
 			["1 to 4", "your hideout or a street dealer: drugs"], ["1 to 5", "private hangar"]]],
-		["SCREEN", [["M", "big map"], ["F1", "this list"], ["H", "short controls card"], ["Esc", "free the mouse"],
+		["SCREEN", [["M", "big map"], ["F1", "this list"], ["H", "short controls card"], ["Esc", "game menu: settings, main menu"],
 			["Enter", "host: start the game (waiting room)"]]],
 	],
 ]
@@ -95,6 +100,10 @@ var map_cam_full: Camera3D
 var map_view_full: SubViewport
 var map_tex: TextureRect
 var _map_redraw := 0.0
+var item_bar: Control
+var pause_menu: CanvasLayer
+var fps_l: Label
+var alert_l: Label
 
 
 func _ready() -> void:
@@ -255,6 +264,34 @@ func _ready() -> void:
 	prog_bar.add_theme_stylebox_override("background", bg)
 	prog_box.add_child(prog_bar)
 	prog_box.visible = false
+
+	# The item bar: what you carry, along the bottom
+	item_bar = ItemBar.new()
+	item_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_place(item_bar, Vector2(0, -92), Vector2(0, 0))
+	root.add_child(item_bar)
+
+	# Cops: a real player committing a crime gets a banner, not just a line
+	alert_l = _label(root, 30, Color(0.9, 0.65, 1.0))
+	alert_l.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_place(alert_l, Vector2(-450, 80), Vector2(900, 80))
+	alert_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var ab := StyleBoxFlat.new()
+	ab.bg_color = Color(0.2, 0.05, 0.3, 0.78)
+	ab.set_corner_radius_all(8)
+	ab.set_content_margin_all(8)
+	ab.border_color = Color(0.8, 0.45, 1.0)
+	ab.set_border_width_all(2)
+	alert_l.add_theme_stylebox_override("normal", ab)
+	alert_l.modulate.a = 0.0
+
+	fps_l = _label(root, 18, Color(0.8, 1.0, 0.8))
+	fps_l.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_place(fps_l, Vector2(8, 2), Vector2(120, 24))
+	fps_l.visible = false
+
+	pause_menu = PauseMenu.new()
+	add_child(pause_menu)
 
 	_minimap(root)
 	_big_map(root)
@@ -538,6 +575,9 @@ func _process(delta: float) -> void:
 			_map_redraw = 4.0
 			map_view_full.render_target_update_mode = SubViewport.UPDATE_ONCE
 	hurt.color.a = move_toward(hurt.color.a, 0.0, delta * 1.2)
+	fps_l.visible = Game.opt("show_fps")
+	if fps_l.visible:
+		fps_l.text = "%d FPS" % Engine.get_frames_per_second()
 	_online_t -= delta
 	if _online_t <= 0.0:
 		_online_t = 1.0
@@ -611,6 +651,24 @@ func big_text(text: String, secs: float) -> void:
 	tw.tween_property(big_l, "modulate:a", 1.0, 0.3)
 	tw.tween_interval(secs)
 	tw.tween_property(big_l, "modulate:a", 0.0, 0.6)
+
+
+func menu_open() -> bool:
+	return pause_menu != null and pause_menu.is_open()
+
+
+## A big purple banner for a while (cops: a real player is up to something).
+func flash_alert(text: String) -> void:
+	alert_l.text = text
+	alert_l.size.y = 0.0
+	var tw := create_tween()
+	tw.tween_property(alert_l, "modulate:a", 1.0, 0.2)
+	for k in 3:
+		tw.tween_property(alert_l, "modulate:a", 0.55, 0.35)
+		tw.tween_property(alert_l, "modulate:a", 1.0, 0.35)
+	tw.tween_interval(3.0)
+	tw.tween_property(alert_l, "modulate:a", 0.0, 0.8)
+	Sfx.play_ui("radio", 2.0)
 
 
 func set_progress(v: float, text: String) -> void:

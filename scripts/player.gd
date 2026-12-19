@@ -41,6 +41,8 @@ var death_text := ""          # what the screen says when we go down ("" = the u
 var _grab_t := 0.0            # an AI officer is putting the cuffs on us
 var _grab_seen := -100.0
 var rest := {}                # the bench, chair, sofa or bed we're sitting or lying on
+var _hijack_cd := 0.0         # after a failed grab at a moving car's door
+const HIJACK_SPEED := 1.5     # m/s: faster than this, a driven car is (almost) impossible to take
 
 
 func _ready() -> void:
@@ -113,9 +115,12 @@ func _physics_process(delta: float) -> void:
 		global_position = vehicle.global_position
 		if Input.is_action_just_pressed("vehicle"):
 			exit_vehicle()
+		elif Input.is_action_just_pressed("interact") and Game.story and not vehicle.has_method("is_plane"):
+			Game.story.vehicle_interact()   # selling a stolen car at Rusty's
 		return
 	cooldown -= delta
 	regen_wait -= delta
+	_hijack_cd -= delta
 	if reloading > 0.0:
 		reloading -= delta
 		if reloading <= 0.0:
@@ -341,7 +346,9 @@ func hint() -> String:
 	if cuffed:
 		return "You're in handcuffs"
 	if vehicle:
-		return "F  get out"
+		var vh: String = Game.story.vehicle_hint() if Game.story else ""
+		var siren := "     Q  siren" if vehicle.get("police") and Net.my_team == "cop" and not vehicle.has_method("is_plane") else ""
+		return (vh + "     " if vh != "" else "") + "F  get out" + siren
 	if Net.active and Net.phase == "lobby":
 		return Game.story.lobby_hint() if Game.story else ""
 	if hands_up:
@@ -362,7 +369,7 @@ func hint() -> String:
 		if not seat_here.is_empty():
 			t = ("E  lie down" if seat_here.lie else "E  sit down") + ("     " + t if t != "" else "")
 	var v := _nearest_vehicle()
-	if v and not "F " in t:
+	if v and not "F " in t and not _moving_driven(v):
 		t += ("     " if t != "" else "") + "F  get in"
 	return t
 
@@ -474,10 +481,30 @@ func _try_enter() -> void:
 	if Game.story and Game.story.seat_suspects():
 		return
 	var v := _nearest_vehicle()
+	if v and _moving_driven(v) and not _grab_moving(v):
+		return
 	if Game.story and Game.story.try_steal(v):
 		return    # locked: picking it first
 	if v:
 		enter_vehicle(v)
+
+
+## A car someone (traffic or police) is driving, and not stopped.
+func _moving_driven(v: Node3D) -> bool:
+	var d = v.get("driver")
+	return (d == "ai" or d == "police") and absf(v.speed) > HIJACK_SPEED
+
+
+## Grabbing the door of a moving car: nearly always the driver locks it and
+## floors it. Only a slow car gives a small chance, once every couple of seconds.
+func _grab_moving(v: Node3D) -> bool:
+	var chance := 0.0 if absf(v.speed) > 6.0 or _hijack_cd > 0.0 else 0.04
+	_hijack_cd = 2.0
+	if randf() < chance:
+		return true
+	Game.say("You can't get the door open while it's moving!")
+	Sfx.play("door", v.global_position, -8.0, 1.3, 4.0)
+	return false
 
 
 func enter_vehicle(v: Node3D) -> void:

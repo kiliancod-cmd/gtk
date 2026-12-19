@@ -219,6 +219,7 @@ func _load_settings() -> void:
 
 func _save_settings() -> void:
 	var cf := ConfigFile.new()
+	cf.load(SETTINGS)     # keep the game options (Esc menu) that live in the same file
 	cf.set_value("player", "name", name_e.text.strip_edges())
 	cf.set_value("player", "last_host", addr_e.text.strip_edges())
 	cf.set_value("player", "team", team)

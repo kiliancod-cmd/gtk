@@ -35,6 +35,8 @@ const AIR_FENCE_X := CITY + 15.0             # the airfield's fence on the city 
 const AIR_GATE_Z := 280.0                    # ... with its main entrance off this street
 const HANGAR_RECT := Rect2(CITY + 107.0, 290.0, 26.0, 30.0)   # the private hangar (x, z), open to the west
 const PLANE_SHOP := Rect2(CITY + 25.0, 292.0, 22.0, 14.0)      # Cubeburg Aviation (x, z), door on the north side
+const CHOP := Rect2(328.0, -42.0, 24.0, 16.0)       # Rusty's Auto: the sketchy garage north of the city (x, z)
+const CHOP_ZONE := Rect2(329.0, -41.0, 22.0, 33.0)  # inside it and the yard in front: stolen cars are bought here
 const PROPERTIES := [
 	["The Shack", Vector2i(10, 9), 4000],
 	["Downtown Loft", Vector2i(5, 4), 15000],
@@ -75,6 +77,7 @@ var _lamp_body: StaticBody3D
 var _lamp_shape: BoxShape3D
 var _lamp_anim: Array = []    # lamps still swaying after a knock
 var houses: Array = []        # {door, out, b}: front doors you can break in through
+var chop_guy: Array = []      # [position, yaw] of the man at Rusty's
 var cop_spots: Array = []     # [position, yaw] of the cruisers at the station
 var dealer_spots: Array = []  # [position, yaw, sports, style, price] of the cars for sale
 var booking := Rect2()        # the station's booking bay (x, z)
@@ -103,6 +106,7 @@ func generate(seed_value: int) -> void:
 	_lobby()
 	_hangar()
 	_plane_shop()
+	_chop_shop()
 	_jail()
 	_dealer_posts()
 	_landmarks()
@@ -1139,6 +1143,10 @@ func in_base(p: Vector3) -> bool:
 	return p.z > BASE_Z + 0.5 and p.x > -50.0
 
 
+func in_chop(p: Vector3) -> bool:
+	return CHOP_ZONE.has_point(Vector2(p.x, p.z)) and p.y < 4.0
+
+
 func in_plane_shop(p: Vector3) -> bool:
 	return PLANE_SHOP.grow(-0.3).has_point(Vector2(p.x, p.z)) and p.y < 4.0
 
@@ -1298,7 +1306,39 @@ func _property(x0: float, z0: float, w: float, i: int) -> void:
 	var tag := _sign("FOR SALE\nCubeburg Realty", door + Vector3(-3.0, 1.6, -1.2), PI, 56, Color(0.55, 1.0, 0.55), 0.01)
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_deco(Vector3(0.1, 1.3, 0.1), door + Vector3(-3.0, 0.65, -1.2), Color(0.5, 0.4, 0.3))
-	properties[i] = ({"name": spec[0], "price": spec[2], "rect": rect, "door": door, "sign": tag})
+	properties[i] = ({"name": spec[0], "price": spec[2], "rect": rect, "door": door, "sign": tag,
+		"gate": _locked_door(door, i)})
+
+
+## A real front door: shut and locked for everyone; it only swings open for
+## the owner (estate.gd opens it when they walk up). Hinged on its west edge.
+func _locked_door(door: Vector3, i: int) -> Node3D:
+	var size: Array = [[1.4, 2.4], [2.0, 2.9], [2.0, 2.8]][i]
+	var w: float = size[0]
+	var dh: float = size[1]
+	var c: Color = [Color(0.42, 0.3, 0.2), Color(0.22, 0.24, 0.27), Color(0.55, 0.38, 0.22)][i]
+	var hinge := Node3D.new()
+	hinge.position = Vector3(door.x - w * 0.5, 0, door.z)
+	add_child(hinge)
+	var body := StaticBody3D.new()
+	body.collision_layer = Game.L_WORLD
+	body.collision_mask = 0
+	body.position = Vector3(w * 0.5, dh * 0.5, 0)
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(w, dh, 0.14)
+	cs.shape = bs
+	body.add_child(cs)
+	hinge.add_child(body)
+	Game.box(Vector3(w, dh, 0.12), Vector3.ZERO, c, body)
+	# Panels, a handle and a lock on both sides
+	for s in [-1.0, 1.0]:
+		Game.box(Vector3(w * 0.7, dh * 0.3, 0.02), Vector3(0, dh * 0.2, s * 0.07), c.darkened(0.15), body)
+		Game.box(Vector3(w * 0.7, dh * 0.3, 0.02), Vector3(0, -dh * 0.22, s * 0.07), c.darkened(0.15), body)
+		Game.box(Vector3(0.16, 0.05, 0.05), Vector3(w * 0.36, -0.15, s * 0.09), Color(0.85, 0.75, 0.4), body)
+		Game.box(Vector3(0.05, 0.08, 0.03), Vector3(w * 0.4, -0.02, s * 0.08), Color(0.2, 0.2, 0.2), body)
+	hinge.set_meta("shape", cs)
+	return hinge
 
 
 # ---------------------------------------------------------------- seats
@@ -1812,11 +1852,102 @@ func _landmarks() -> void:
 	landmarks.append({"kind": "prison", "pos": PRISON_GATE, "name": "Prison"})
 	landmarks.append({"kind": "planes", "pos": Vector3(PLANE_SHOP.get_center().x, 0, PLANE_SHOP.position.y), "name": "Cubeburg Aviation"})
 	landmarks.append({"kind": "hangar", "pos": Vector3(HANGAR_RECT.position.x, 0, HANGAR_RECT.get_center().y), "name": "Private hangar"})
+	landmarks.append({"kind": "chop", "pos": Vector3(CHOP.get_center().x, 0, CHOP.end.y), "name": "Rusty's Auto"})
 	landmarks.append({"kind": "base", "pos": Vector3(GATE_X, 0, BASE_Z), "name": "Air base"})
 	for i in properties.size():
 		landmarks.append({"kind": "property", "pos": properties[i].door, "name": properties[i].name, "i": i})
 	for d in dealer_posts:
 		landmarks.append({"kind": "drugs", "pos": d[0], "name": "Drug dealer"})
+
+
+# ---------------------------------------------------------------- Rusty's Auto (the chop shop)
+
+## A run-down garage on the grass north of the city, door to the south. Drive
+## a stolen car in (or onto the yard in front) and Rusty pays a little for it,
+## no questions asked (story.gd). Grimy walls, a car lift, a half stripped car,
+## tyres, oil drums and a hand-painted CASH FOR CARS board by the road.
+func _chop_shop() -> void:
+	var xa := CHOP.position.x
+	var xb := CHOP.end.x
+	var za := CHOP.position.y
+	var zb := CHOP.end.y
+	var mid := (xa + xb) * 0.5
+	var h := 5.0
+	var door_w := 9.0
+	var door_h := 4.2
+	var wall := Color(0.52, 0.5, 0.44)
+	var grime := Color(0.3, 0.29, 0.26)
+	var rust := Color(0.5, 0.32, 0.2)
+	# Yard: cracked concrete with oil stains, from the road up to the door
+	_deco(Vector3(xb - xa + 4.0, 0.05, 20.0), Vector3(mid, 0.025, zb + 9.5), Color(0.42, 0.41, 0.39))
+	for k in 6:
+		_deco(Vector3(1.4 + fmod(k * 0.7, 1.2), 0.06, 1.0 + fmod(k * 0.9, 1.1)), Vector3(xa + 3.0 + k * 3.4, 0.03, zb + 2.0 + fmod(k * 5.3, 14.0)), Color(0.14, 0.14, 0.15))
+	# The building
+	_deco(Vector3(xb - xa, 0.06, zb - za), Vector3(mid, 0.03, (za + zb) * 0.5), Color(0.36, 0.36, 0.35))
+	_solid(Vector3(xb - xa + 0.6, 0.4, zb - za + 0.6), Vector3(mid, h + 0.2, (za + zb) * 0.5), Color(0.3, 0.3, 0.32))
+	_solid(Vector3(xb - xa, h, 0.4), Vector3(mid, h * 0.5, za), wall)
+	_solid(Vector3(0.4, h, zb - za), Vector3(xa, h * 0.5, (za + zb) * 0.5), wall)
+	_solid(Vector3(0.4, h, zb - za), Vector3(xb, h * 0.5, (za + zb) * 0.5), wall)
+	var part := (xb - xa - door_w) * 0.5
+	_solid(Vector3(part, h, 0.4), Vector3(xa + part * 0.5, h * 0.5, zb), wall)
+	_solid(Vector3(part, h, 0.4), Vector3(xb - part * 0.5, h * 0.5, zb), wall)
+	_solid(Vector3(door_w, h - door_h, 0.4), Vector3(mid, (h + door_h) * 0.5, zb), wall)
+	# Dirt streaks, a rolled-up shutter and rust patches on the front
+	_deco(Vector3(door_w + 0.2, 0.5, 0.5), Vector3(mid, door_h + 0.25, zb + 0.1), Color(0.42, 0.44, 0.45))
+	for k in 5:
+		_deco(Vector3(0.5 + fmod(k * 0.4, 0.6), 0.9 + fmod(k * 0.7, 1.4), 0.05), Vector3(xa + 1.0 + k * (part - 1.0) / 2.0 + (0.0 if k < 3 else door_w), 0.8 + fmod(k * 1.3, 2.0), zb + 0.23), grime)
+	_deco(Vector3(xb - xa + 0.6, 0.3, 0.6), Vector3(mid, h + 0.35, zb + 0.1), rust)
+	# Name over the door and a board by the road
+	# A faded board on the roof with the name
+	_deco(Vector3(13.0, 1.7, 0.2), Vector3(mid, h + 1.25, zb - 0.6), Color(0.22, 0.2, 0.18))
+	for s in [-1.0, 1.0]:
+		_deco(Vector3(0.18, 1.2, 0.18), Vector3(mid + s * 5.5, h + 0.6, zb - 0.8), Color(0.3, 0.3, 0.3))
+	var name_s := _sign("RUSTY'S AUTO REPAIR", Vector3(mid, h + 1.25, zb - 0.45), 0.0, 90, Color(0.95, 0.75, 0.3), 0.012)
+	name_s.outline_size = 14
+	for s in [-1.0, 1.0]:
+		_deco(Vector3(0.15, 2.6, 0.15), Vector3(xb + 2.2 + s * 1.6, 1.3, zb + 15.0), Color(0.35, 0.27, 0.18))
+	_deco(Vector3(4.0, 1.6, 0.12), Vector3(xb + 2.2, 2.2, zb + 15.0), Color(0.85, 0.82, 0.72))
+	_sign("CASH FOR CARS
+no papers needed", Vector3(xb + 2.2, 2.2, zb + 15.08), 0.0, 72, Color(0.75, 0.1, 0.08), 0.01)
+	# Inside: fluorescent tubes, a two-post lift with a car up on it
+	for x in [mid - 5.0, mid + 5.0]:
+		_deco(Vector3(0.2, 0.08, 3.0), Vector3(x, h - 0.1, (za + zb) * 0.5), Color(0.95, 0.97, 1.0), true)
+	_lamp_inside(Vector3(mid, h - 0.8, (za + zb) * 0.5), 1.6, Color(0.9, 0.95, 1.0), 16.0)
+	var lift := Vector3(xa + 5.0, 0, za + 7.0)
+	for s in [-1.0, 1.0]:
+		_solid(Vector3(0.35, 3.6, 0.35), lift + Vector3(s * 1.6, 1.8, 0), Color(0.75, 0.35, 0.1))
+		_deco(Vector3(0.12, 0.12, 2.6), lift + Vector3(s * 1.2, 1.7, 0), Color(0.3, 0.3, 0.3))
+	_deco(Vector3(1.9, 0.6, 4.2), lift + Vector3(0, 2.1, 0), Color(0.2, 0.35, 0.55))         # the car up there
+	_deco(Vector3(1.6, 0.5, 2.0), lift + Vector3(0, 2.6, 0.3), Color(0.18, 0.3, 0.5))
+	for k in 4:
+		_deco(Vector3(0.25, 0.65, 0.65), lift + Vector3(-0.85 if k < 2 else 0.85, 1.75, -1.4 if k % 2 == 0 else 1.4), Color(0.08, 0.08, 0.08))
+	# A stripped car on blocks: no doors, no wheels, bonnet open
+	var shell := Vector3(xb - 5.5, 0, za + 6.0)
+	_solid(Vector3(1.9, 0.7, 4.4), shell + Vector3(0, 0.75, 0), Color(0.55, 0.12, 0.1))
+	_deco(Vector3(1.6, 0.55, 2.0), shell + Vector3(0, 1.35, 0.3), Color(0.45, 0.1, 0.08))
+	_deco(Vector3(1.7, 0.06, 1.2), shell + Vector3(0, 1.6, -1.9), Color(0.55, 0.12, 0.1), false, 0.0)
+	for k in 4:
+		_deco(Vector3(0.5, 0.4, 0.5), shell + Vector3(-0.7 if k < 2 else 0.7, 0.2, -1.4 if k % 2 == 0 else 1.4), Color(0.5, 0.5, 0.48))
+	# Car doors and bumpers leaning on the wall, tyre stacks, oil drums
+	for k in 4:
+		_deco(Vector3(0.12, 1.1, 1.3), Vector3(xb - 0.35, 0.6, za + 11.0 + k * 0.4), [Color(0.55, 0.12, 0.1), Color(0.2, 0.35, 0.55), Color(0.9, 0.9, 0.88), Color(0.1, 0.1, 0.1)][k])
+	for t in [Vector3(xa + 1.0, 0, za + 13.5), Vector3(xa + 2.0, 0, za + 14.2), Vector3(xb + 1.6, 0, zb + 3.0), Vector3(xa - 1.6, 0, zb + 5.0)]:
+		for k in 4:
+			_deco(Vector3(0.75, 0.24, 0.75), t + Vector3(0, 0.13 + k * 0.25, 0), Color(0.08, 0.08, 0.08))
+	for d in [Vector3(xa + 1.0, 0, za + 1.0), Vector3(xa + 1.9, 0, za + 1.0), Vector3(xb + 1.5, 0, zb + 6.5)]:
+		_solid(Vector3(0.6, 0.9, 0.6), d + Vector3(0, 0.45, 0), [Color(0.15, 0.3, 0.6), rust][int(d.x) % 2])
+	# Workbench and a tool wall at the back
+	_solid(Vector3(5.0, 0.9, 0.9), Vector3(mid + 2.0, 0.45, za + 0.7), Color(0.4, 0.3, 0.2))
+	_deco(Vector3(5.0, 1.6, 0.06), Vector3(mid + 2.0, 1.9, za + 0.24), Color(0.25, 0.3, 0.28))
+	for k in 9:
+		_deco(Vector3(0.08, 0.35 + fmod(k * 0.13, 0.3), 0.05), Vector3(mid + 0.0 + k * 0.5, 1.9, za + 0.28), Color(0.7, 0.7, 0.72))
+	_deco(Vector3(0.6, 0.5, 0.4), Vector3(mid + 1.0, 1.15, za + 0.7), Color(0.75, 0.1, 0.1))   # toolbox
+	# A wreck out on the yard and a pile of scrap
+	_solid(Vector3(1.9, 1.1, 4.3), Vector3(xa - 1.5, 0.55, zb + 11.0), Color(0.35, 0.3, 0.25))
+	_deco(Vector3(1.5, 0.15, 1.8), Vector3(xa - 1.5, 1.2, zb + 11.3), Color(0.3, 0.25, 0.2), false, 0.3)
+	for k in 7:
+		_deco(Vector3(0.6 + fmod(k * 0.5, 1.0), 0.3, 0.4 + fmod(k * 0.3, 0.6)), Vector3(xb + 3.0 + fmod(k * 0.8, 2.0), 0.15 + floorf(k / 3.0) * 0.3, zb + 9.0 + fmod(k * 0.9, 2.0)), [rust, grime, Color(0.5, 0.5, 0.5)][k % 3], false, k * 0.6)
+	chop_guy = [Vector3(mid + 1.5, 0, za + 2.4), PI]
 
 
 # ---------------------------------------------------------------- the interrogation rooms

@@ -131,6 +131,40 @@ func _at_door() -> int:
 	return -1
 
 
+## Front doors: locked unless the place is bought, and then they only open
+## when the owner walks up to them (on every player's screen, so a friend can
+## follow them in). Nobody else can get inside.
+func _doors(delta: float) -> void:
+	if Game.city == null:
+		return
+	var props: Array = Game.city.properties
+	for i in props.size():
+		var gate = props[i].get("gate")
+		if gate == null:
+			continue
+		var open := false
+		if owners.has(i):
+			var who = Game.player_body() if owners[i] == me() else Net.puppets.get(owners[i])
+			if who != null and is_instance_valid(who):
+				var wp: Vector3 = who.global_position
+				var d: Vector3 = props[i].door
+				open = Vector2(wp.x - d.x, wp.z - d.z).length() < 3.6 and wp.y < 4.0
+		var want := -1.75 if open else 0.0
+		gate.rotation.y = move_toward(gate.rotation.y, want, 3.0 * delta)
+		# Solid until it is well open, and again as soon as it starts closing
+		var cs: CollisionShape3D = gate.get_meta("shape")
+		cs.disabled = open and gate.rotation.y < -0.9
+		if open != bool(gate.get_meta("open", false)):
+			gate.set_meta("open", open)
+			Sfx.play("door", props[i].door, -6.0, 1.0 if open else 0.8, 4.0)
+
+
+## A locked property's door and the player trying it: the hint says so.
+func locked_here() -> bool:
+	var i := _at_door()
+	return i >= 0 and not mine(i)
+
+
 func in_hangar() -> bool:
 	var p := Game.player
 	return p != null and p.vehicle == null and Game.city.in_hangar(p.global_position)
@@ -185,8 +219,8 @@ func hint() -> String:
 		if mine(i):
 			return "Your place: %s. Press 1 to 4 to buy and take something" % pr.name if here() == i else ""
 		if owners.has(i):
-			return "%s belongs to %s" % [pr.name, owner_names.get(i, "someone")]
-		return "%s: for sale at Cubeburg Realty, $%s (R on the map, M)" % [pr.name, Game.hud._commas(pr.price)]
+			return "Locked. %s belongs to %s" % [pr.name, owner_names.get(i, "someone")]
+		return "Locked. %s: for sale at Cubeburg Realty, $%s (R on the map, M)" % [pr.name, Game.hud._commas(pr.price)]
 	return ""
 
 
@@ -470,6 +504,7 @@ func jump_mult() -> float:
 
 
 func _process(delta: float) -> void:
+	_doors(delta)
 	for id in effects.keys():
 		effects[id] -= delta
 		if effects[id] <= 0.0:

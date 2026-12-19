@@ -29,8 +29,67 @@ var debris_count := 0
 var _mats := {}
 
 
+# Player options (the in-game menu, Esc). Kept in settings.cfg, section "options".
+const OPTIONS_FILE := "user://settings.cfg"
+const OPTION_DEFAULTS := {"volume": 0.8, "sens": 1.0, "invert_y": false, "fov": 70.0,
+	"fullscreen": false, "shadows": true, "show_fps": false}
+var options := {}
+var sun: DirectionalLight3D   # main.gd sets it: the shadows option switches its shadows
+
+
 func _ready() -> void:
 	_setup_input()
+	load_options()
+
+
+func opt(key: String):
+	return options.get(key, OPTION_DEFAULTS[key])
+
+
+func load_options() -> void:
+	var cf := ConfigFile.new()
+	cf.load(OPTIONS_FILE)
+	for k in OPTION_DEFAULTS:
+		options[k] = cf.get_value("options", k, OPTION_DEFAULTS[k])
+	apply_options()
+
+
+## Set an option, use it right away and remember it (other sections of the
+## file, like the player's name, are left alone).
+func set_option(key: String, value) -> void:
+	options[key] = value
+	apply_options()
+	var cf := ConfigFile.new()
+	cf.load(OPTIONS_FILE)
+	cf.set_value("options", key, value)
+	cf.save(OPTIONS_FILE)
+
+
+func apply_options() -> void:
+	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(float(opt("volume")), 0.0001)))
+	AudioServer.set_bus_mute(0, float(opt("volume")) <= 0.001)
+	if DisplayServer.get_name() != "headless":
+		var fs: bool = opt("fullscreen")
+		var mode := DisplayServer.window_get_mode()
+		var is_fs := mode == DisplayServer.WINDOW_MODE_FULLSCREEN or mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
+		if fs != is_fs:
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if fs else DisplayServer.WINDOW_MODE_WINDOWED)
+	if sun and is_instance_valid(sun):
+		sun.shadow_enabled = opt("shadows")
+	if cam_rig and is_instance_valid(cam_rig):
+		cam_rig.cam.fov = float(opt("fov"))
+
+
+## Leaving the game for the start menu: forget the world that is about to go.
+func forget_world() -> void:
+	player = null
+	cam_rig = null
+	city = null
+	world = null
+	hud = null
+	story = null
+	sun = null
+	heat = 0.0
 
 
 func _setup_input() -> void:
@@ -43,7 +102,7 @@ func _setup_input() -> void:
 		"pitch_up": [KEY_UP], "pitch_down": [KEY_DOWN],
 		"throttle_up": [KEY_SHIFT], "throttle_down": [KEY_CTRL],
 		"yaw_left": [KEY_Q], "yaw_right": [KEY_E], "help": [KEY_H],
-		"map": [KEY_M], "keys": [KEY_F1],
+		"map": [KEY_M], "keys": [KEY_F1], "siren": [KEY_Q],
 	}
 	for a in keys:
 		if not InputMap.has_action(a):

@@ -18,6 +18,7 @@ func _ready():
 		await get_tree().create_timer(0.3).timeout
 		p.global_position = c.global_position + Vector3(2.5, 0.2, 0)
 		await get_tree().create_timer(0.2).timeout
+		c.set_meta("unlocked", true)     # parked cars are locked now; skip the lock picking
 		p._try_enter()
 		Input.action_press("forward")
 		var log := ""
