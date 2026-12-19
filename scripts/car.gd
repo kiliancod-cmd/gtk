@@ -429,7 +429,7 @@ func _run_over(fwd: Vector3) -> void:
 		return
 	var front := global_position + fwd * 1.6 * signf(speed)
 	for n in get_tree().get_nodes_in_group("npc"):
-		if n.dead:
+		if n.dead or n.state == "seated":
 			continue
 		if n.global_position.distance_squared_to(front) < 4.84:
 			n.take_damage(absf(speed) * 7.0, Game.player if driver == "player" else self)

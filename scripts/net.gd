@@ -35,7 +35,7 @@ extends Node
 const PORT := 24565
 const MAX_PLAYERS := 6
 const TEAM_SIZE := 3
-const VERSION := 8
+const VERSION := 9
 const SEND_RATE := 20.0
 # Robbers wear warm colours, cops are told apart by blue name tags
 const SLOT_COLORS := [Color(0.92, 0.32, 0.22), Color(0.98, 0.62, 0.15), Color(0.72, 0.32, 0.88),

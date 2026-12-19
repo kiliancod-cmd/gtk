@@ -36,7 +36,7 @@ const STATS := {
 		"kind": "hit", "pellets": 1, "range": 300.0, "sound": "glock", "refill": 85, "two_hand": false},
 	"shotgun": {"name": "Shotgun", "dmg": 13.0, "rate": 0.85, "auto": false, "ammo": 48, "spread": 0.045,
 		"kind": "hit", "pellets": 9, "range": 70.0, "sound": "shotgun", "after": "pump", "refill": 24, "two_hand": true},
-	"ar15": {"name": "AR-15", "dmg": 28.0, "rate": 0.11, "auto": false, "ammo": 300, "spread": 0.006,
+	"ar15": {"name": "AR-15", "dmg": 24.0, "rate": 0.1, "auto": true, "ammo": 300, "spread": 0.006,
 		"kind": "hit", "pellets": 1, "range": 400.0, "sound": "ar15", "refill": 150, "two_hand": true},
 	"sawnoff": {"name": "Sawed-off", "dmg": 14.0, "rate": 0.2, "auto": false, "ammo": 40, "spread": 0.09,
 		"kind": "hit", "pellets": 10, "range": 40.0, "sound": "sawnoff", "clip": 2, "reload": 1.4, "refill": 20, "two_hand": true},

@@ -25,6 +25,8 @@ const PRISON_GATE := Vector3(-72.0, 0, 240.0)   # convicts walk out of the gate 
 const STATION_BLOCK := Vector2i(2, 1)        # the police station fills this block
 const DEALER_BLOCK := Vector2i(3, 8)         # Cubeburg Motors
 const GUN_BLOCKS := [Vector2i(1, 6), Vector2i(8, 8)]   # Cubeburg Arms (one near the prison road)
+const REALTY_BLOCK := Vector2i(5, 7)         # Cubeburg Realty: the three hideouts are sold here
+const DEALER_CORNERS := [Vector2i(10, 3), Vector2i(2, 9), Vector2i(7, 11)]   # street drug dealers (near these crossings)
 const CLINIC := Vector2i(12, 12)             # sidewalk corner where the clinic patches you up
 const LOBBY := Vector3(-460.0, 0, 60.0)      # the waiting room
 const AVENUES := ["Harbor", "Elm", "Oak", "Pine", "Maple", "Cedar", "Center", "Birch", "Willow", "Ash", "Spruce", "Walnut", "Bay"]
@@ -32,6 +34,7 @@ const JAIL := Vector3(-460.0, 0, 170.0)     # interrogation rooms, one per convi
 const AIR_FENCE_X := CITY + 15.0             # the airfield's fence on the city side ...
 const AIR_GATE_Z := 280.0                    # ... with its main entrance off this street
 const HANGAR_RECT := Rect2(CITY + 107.0, 290.0, 26.0, 30.0)   # the private hangar (x, z), open to the west
+const PLANE_SHOP := Rect2(CITY + 25.0, 292.0, 22.0, 14.0)      # Cubeburg Aviation (x, z), door on the north side
 const PROPERTIES := [
 	["The Shack", Vector2i(10, 9), 4000],
 	["Downtown Loft", Vector2i(5, 4), 15000],
@@ -78,6 +81,9 @@ var booking := Rect2()        # the station's booking bay (x, z)
 var properties: Array = []    # {name, price, rect (inside), door, sign}
 var soldier_posts: Array = [] # [position, yaw] of the guards at the air base gate
 var station_door := Vector3.ZERO
+var plane_shop_spots: Array = []   # where a plane you buy is parked, nose to the runway
+var dealer_posts: Array = []       # [position, yaw] of the street drug dealers
+var landmarks: Array = []          # {kind, pos, name}: what the maps show
 
 
 func generate(seed_value: int) -> void:
@@ -94,7 +100,10 @@ func generate(seed_value: int) -> void:
 	_prison()
 	_lobby()
 	_hangar()
+	_plane_shop()
 	_jail()
+	_dealer_posts()
+	_landmarks()
 	_build_decor()
 
 
@@ -366,7 +375,8 @@ func _block(bx: int, bz: int) -> void:
 	var center := Vector3(x0 + w * 0.5, 0, z0 + w * 0.5)
 	var district := _district(bx, bz)
 	var gun_shop := Vector2i(bx, bz) in GUN_BLOCKS
-	var keep := (bx == NB / 2 and bz == NB / 2) or gun_shop
+	var realty := Vector2i(bx, bz) == REALTY_BLOCK
+	var keep := (bx == NB / 2 and bz == NB / 2) or gun_shop or realty
 	_deco(Vector3(w, 0.05, w), center + Vector3(0, 0.025, 0), Color(0.62, 0.62, 0.6))
 	if Vector2i(bx, bz) == STATION_BLOCK:
 		_station(x0, z0, w)
@@ -422,9 +432,9 @@ func _block(bx: int, bz: int) -> void:
 		var b := _lot_building(lot, district, dist)
 		var north: bool = lot.position.y == lz
 		# Buildings on the north edge of the block can hold a shop facing the street
-		if gun_shop and north and not shop_done:
+		if (gun_shop or realty) and north and not shop_done:
 			shop_done = true
-			_shop(b, Vector2i(int(b.size_m.x), int(b.size_m.z)), true)
+			_shop(b, Vector2i(int(b.size_m.x), int(b.size_m.z)), gun_shop, realty)
 		elif not shop_done and north and b.size_m.y >= 6 and rng.randf() < 0.5:
 			shop_done = true
 			_shop(b, Vector2i(int(b.size_m.x), int(b.size_m.z)))
@@ -555,9 +565,9 @@ func _stepped_roof(b: Node3D, roof: Color) -> void:
 		i += 1
 
 
-func _shop(b: Node3D, sxz: Vector2i, guns := false) -> void:
-	var info: Array = ["Cubeburg Arms", Vector2i.ZERO] if guns else SHOPS[_shop_i % SHOPS.size()]
-	if not guns:
+func _shop(b: Node3D, sxz: Vector2i, guns := false, realty := false) -> void:
+	var info: Array = ["Cubeburg Arms", Vector2i.ZERO] if guns else (["Cubeburg Realty", Vector2i.ZERO] if realty else SHOPS[_shop_i % SHOPS.size()])
+	if not guns and not realty:
 		_shop_i += 1
 	var mid := sxz.x / 2.0
 	# Everything below is in half-metre voxels
@@ -583,15 +593,22 @@ func _shop(b: Node3D, sxz: Vector2i, guns := false) -> void:
 	var awning: Color = Color(0.12, 0.12, 0.13) if guns else [Color(0.75, 0.15, 0.2), Color(0.15, 0.45, 0.3), Color(0.15, 0.3, 0.6), Color(0.85, 0.55, 0.1)][_shop_i % 4]
 	if guns:
 		lbl.modulate = Color(1, 0.55, 0.3)
+	if realty:
+		awning = Color(0.1, 0.4, 0.3)
+		lbl.modulate = Color(0.6, 1.0, 0.75)
+		var sub := _sign("HOMES  ·  HIDEOUTS  ·  NO QUESTIONS ASKED", b.position + Vector3(mid, 3.6, -0.12), PI, 40, Color(1, 1, 0.9), 0.01)
+		sub.outline_size = 8
 	_deco(Vector3(7, 0.3, 1.4), b.position + Vector3(mid, 4.0, -0.7), awning)
 	var s := Store.new()
 	s.store_name = info[0]
 	s.payout = info[1]
 	s.guns = guns
+	s.realty = realty
 	s.w = (rx1 - rx0 + 1) * 0.5
 	s.d = rz1 * 0.5
 	s.position = b.position + Vector3((rx0 + rx1 + 1) * 0.25, 0, (1 + rz1 + 1) * 0.25)
 	add_child(s)
+	landmarks.append({"kind": "guns" if guns else ("realty" if realty else "shop"), "pos": b.position + Vector3(mid, 0, 0), "name": info[0]})
 
 
 # ---------------------------------------------------------------- parks and plazas
@@ -1118,6 +1135,10 @@ func in_base(p: Vector3) -> bool:
 	return p.z > BASE_Z + 0.5 and p.x > -50.0
 
 
+func in_plane_shop(p: Vector3) -> bool:
+	return PLANE_SHOP.grow(-0.3).has_point(Vector2(p.x, p.z)) and p.y < 4.0
+
+
 func in_hangar(p: Vector3) -> bool:
 	return HANGAR_RECT.has_point(Vector2(p.x, p.z)) and p.y < 9.0
 
@@ -1167,6 +1188,9 @@ func _lamp_inside(p: Vector3, energy := 1.2, c := Color(1, 0.9, 0.75), r := 9.0)
 	o.omni_range = r
 	o.light_energy = energy
 	o.light_color = c
+	o.distance_fade_enabled = true
+	o.distance_fade_begin = 50.0
+	o.distance_fade_length = 10.0
 	add_child(o)
 
 
@@ -1225,7 +1249,7 @@ func _airfield_fence() -> void:
 	var bar := Color(0.95, 0.95, 0.95)
 	for k in 6:
 		_deco(Vector3(0.22, 0.9, 0.22), Vector3(fx + 0.6, 1.6 + k * 0.9, AIR_GATE_Z - gap + 0.8), bar if k % 2 == 0 else Color(0.85, 0.15, 0.12))
-	var board := _sign("Welcome. Planes for sale on the apron.\nPrivate hangar: bays for rent", Vector3(fx - 0.2, 1.6, AIR_GATE_Z + gap + 4.2), -PI / 2, 40, Color(0.2, 0.2, 0.25), 0.012)
+	var board := _sign("Welcome. Planes for sale at Cubeburg Aviation,\non your right. Private hangar: bays for rent", Vector3(fx - 0.2, 1.6, AIR_GATE_Z + gap + 4.2), -PI / 2, 40, Color(0.2, 0.2, 0.25), 0.012)
 	board.outline_size = 0
 	_deco(Vector3(0.1, 1.2, 3.2), Vector3(fx - 0.12, 1.6, AIR_GATE_Z + gap + 4.2), Color(0.95, 0.95, 0.9))
 
@@ -1256,59 +1280,462 @@ func _hangar() -> void:
 
 # ---------------------------------------------------------------- properties
 
-## A house convicts can buy: walk in through the front door (on the street
-## side), stash on the table. Shack, loft and villa look different.
+## A house convicts can buy at Cubeburg Realty: walk in through the front
+## door (on the street side); the stash menu works anywhere inside.
+## The Shack, the Loft and the Villa each have their own layout.
 func _property(x0: float, z0: float, w: float, i: int) -> void:
 	var spec: Array = PROPERTIES[i]
-	var looks := [
-		[Color(0.55, 0.42, 0.33), Color(0.45, 0.3, 0.22), Color(0.4, 0.33, 0.27)],     # rusty shack
-		[Color(0.66, 0.32, 0.25), Color(0.18, 0.18, 0.2), Color(0.5, 0.36, 0.25)],     # brick loft
-		[Color(0.95, 0.94, 0.9), Color(0.75, 0.42, 0.3), Color(0.85, 0.82, 0.76)],     # white villa
-	]
-	var wall: Color = looks[i][0]
-	var roof: Color = looks[i][1]
-	var floor_c: Color = looks[i][2]
-	var xa := x0 + 6.0
-	var xb := x0 + 22.0
-	var za := z0 + 3.0
-	var zb := z0 + 15.0
-	var h := 4.0 if i < 2 else 4.6
-	# Yard first
-	_deco(Vector3(w - 2.0, 0.07, w - 2.0), Vector3(x0 + w * 0.5, 0.035, z0 + w * 0.5), Color(0.38, 0.6, 0.32) if i == 2 else Color(0.5, 0.48, 0.4))
-	_room(xa, za, xb, zb, h, "n", 2.2, 2.8, wall, roof, floor_c)
-	var door := Vector3((xa + xb) * 0.5, 0, za)
-	# Furniture: sofa, table with the stash, a TV, a rug, a lamp
-	var mid := (xa + xb) * 0.5
-	_deco(Vector3(6, 0.03, 4), Vector3(mid, 0.075, za + 7.0), [Color(0.6, 0.2, 0.2), Color(0.25, 0.3, 0.5), Color(0.75, 0.65, 0.4)][i])
-	_solid(Vector3(4.0, 0.8, 1.2), Vector3(mid, 0.4, zb - 1.0), Color(0.3, 0.32, 0.38))
-	_deco(Vector3(4.0, 0.7, 0.3), Vector3(mid, 1.15, zb - 0.45), Color(0.3, 0.32, 0.38))
-	_solid(Vector3(2.4, 0.6, 1.2), Vector3(mid, 0.3, za + 7.5), Color(0.4, 0.28, 0.18))
-	for k in 3:
-		_deco(Vector3(0.35, 0.2, 0.25), Vector3(mid - 0.6 + k * 0.6, 0.7, za + 7.5), [Color(0.3, 0.7, 0.3), Color(0.9, 0.9, 0.95), Color(0.85, 0.3, 0.6)][k])
-	_deco(Vector3(2.4, 1.4, 0.15), Vector3(xa + 0.4, 1.6, za + 7.5), Color(0.08, 0.08, 0.1), false, PI / 2)
-	_deco(Vector3(0.05, 1.2, 2.2), Vector3(xa + 0.5, 1.6, za + 7.5), Color(0.3, 0.5, 0.9), true)
-	if i == 0:
-		_deco(Vector3(1.0, 0.6, 2.0), Vector3(xb - 1.2, 0.3, za + 2.0), Color(0.45, 0.45, 0.4))   # old mattress
-		for k in 4:
-			_solid(Vector3(0.6, 0.9, 0.6), Vector3(x0 + 3.0 + k * 1.8, 0.45, z0 + 20.0), Color(0.35, 0.38, 0.3))   # junk drums
-	elif i == 1:
-		_deco(Vector3(0.12, 3.0, 9.0), Vector3(xb - 0.25, 2.0, za + 6.0), Color(0.75, 0.85, 0.95), true)   # tall window glow
-		_solid(Vector3(2.0, 1.0, 0.7), Vector3(xb - 2.0, 0.5, za + 2.0), Color(0.15, 0.15, 0.17))     # bar
-	else:
-		_deco(Vector3(10, 0.1, 6), Vector3(x0 + w * 0.5, 0.06, z0 + 21.5), Color(0.25, 0.65, 0.9))      # pool
-		_deco(Vector3(10.6, 0.12, 0.3), Vector3(x0 + w * 0.5, 0.07, z0 + 18.35), Color(0.9, 0.9, 0.88))
-		_solid(Vector3(2.0, 0.5, 1.0), Vector3(xb - 2.0, 0.25, za + 3.0), Color(0.95, 0.95, 0.95))      # white sofa
-		_tree(Vector3(x0 + 3.0, 0, z0 + 21.0))
-		_tree(Vector3(x0 + 25.0, 0, z0 + 21.0))
-	_lamp_inside(Vector3(mid, h - 0.6, za + 6.0), 1.3, Color(1, 0.85, 0.65) if i < 2 else Color(1, 0.95, 0.9))
-	_deco(Vector3(0.6, 0.1, 0.6), Vector3(mid, h - 0.05, za + 6.0), Color(1, 0.95, 0.8), true)
+	var r: Array = [_shack, _loft, _villa][i].call(x0, z0, w)
+	var door: Vector3 = r[0]
+	var rect: Rect2 = r[1]
+	var h: float = r[2]
 	# Name over the door, and a sign that says who owns it (estate.gd fills it in)
 	_sign(spec[0], door + Vector3(0, h - 0.6, -0.25), PI, 80, Color(1, 0.95, 0.85), 0.012)
-	var tag := _sign("FOR SALE\n$%d" % spec[2], door + Vector3(-3.0, 1.6, -1.2), PI, 64, Color(0.55, 1.0, 0.55), 0.01)
+	var tag := _sign("FOR SALE\nCubeburg Realty", door + Vector3(-3.0, 1.6, -1.2), PI, 56, Color(0.55, 1.0, 0.55), 0.01)
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_deco(Vector3(0.1, 1.3, 0.1), door + Vector3(-3.0, 0.65, -1.2), Color(0.5, 0.4, 0.3))
-	properties[i] = ({"name": spec[0], "price": spec[2], "rect": Rect2(xa + 0.3, za + 0.3, xb - xa - 0.6, zb - za - 0.6),
-		"door": door, "sign": tag})
+	properties[i] = ({"name": spec[0], "price": spec[2], "rect": rect, "door": door, "sign": tag})
+
+
+## A sofa centred on p, its back away from where it faces (yaw 0: facing -z).
+func _sofa(p: Vector3, len: float, yaw: float, c: Color) -> void:
+	var f := Vector3(0, 0, -1).rotated(Vector3.UP, yaw)
+	var side := Vector3(1, 0, 0).rotated(Vector3.UP, yaw)
+	var turned := absf(sin(yaw)) > 0.5
+	_solid(Vector3(0.9, 0.45, len) if turned else Vector3(len, 0.45, 0.9), p + Vector3(0, 0.22, 0), c)
+	_deco(Vector3(len, 0.6, 0.25), p - f * 0.4 + Vector3(0, 0.7, 0), c.darkened(0.15), false, yaw)
+	for s in [-1.0, 1.0]:
+		_deco(Vector3(0.25, 0.3, 0.9), p + side * s * (len * 0.5 - 0.12) + Vector3(0, 0.6, 0), c.darkened(0.1), false, yaw)
+	for k in int(len / 0.9):
+		_deco(Vector3(0.75, 0.12, 0.7), p + side * (-len * 0.5 + 0.5 + k * 0.9) + f * 0.05 + Vector3(0, 0.5, 0), c.lightened(0.12), false, yaw)
+
+
+## The stash on a table: little bags and pills in the drug colours, and scales.
+func _stash(p: Vector3) -> void:
+	var cs := [Color(0.3, 0.75, 0.3), Color(0.95, 0.95, 1.0), Color(0.6, 0.6, 0.65), Color(0.9, 0.3, 0.7)]
+	for k in 4:
+		_deco(Vector3(0.22, 0.1, 0.16), p + Vector3(-0.45 + k * 0.3, 0.05, (k % 2) * 0.12), cs[k])
+	_deco(Vector3(0.3, 0.02, 0.2), p + Vector3(0.1, 0.01, -0.25), Color(0.85, 0.85, 0.8))
+	_deco(Vector3(0.1, 0.08, 0.1), p + Vector3(0.1, 0.06, -0.25), Color(0.2, 0.2, 0.22))
+
+
+func _tv(p: Vector3, yaw: float, wide: float) -> void:
+	_deco(Vector3(wide, wide * 0.56, 0.1), p, Color(0.06, 0.06, 0.08), false, yaw)
+	var f := Vector3(0, 0, -1).rotated(Vector3.UP, yaw)
+	_deco(Vector3(wide - 0.15, wide * 0.56 - 0.12, 0.02), p - f * 0.06, Color(0.3, 0.5, 0.95), true, yaw)
+
+
+func _plant(p: Vector3, tall := 1.2) -> void:
+	_deco(Vector3(0.45, 0.45, 0.45), p + Vector3(0, 0.22, 0), Color(0.75, 0.5, 0.35))
+	_deco(Vector3(0.7, tall * 0.6, 0.7), p + Vector3(0, 0.45 + tall * 0.3, 0), Color(0.25, 0.55, 0.25))
+	_deco(Vector3(0.45, tall * 0.35, 0.45), p + Vector3(0, 0.45 + tall * 0.75, 0), Color(0.3, 0.62, 0.28))
+
+
+## A framed picture on a wall; yaw turns it to face into the room.
+func _picture(p: Vector3, yaw: float, size: Vector2, c: Color) -> void:
+	var f := Vector3(0, 0, 1).rotated(Vector3.UP, yaw)
+	var side := Vector3(1, 0, 0).rotated(Vector3.UP, yaw)
+	_deco(Vector3(size.x + 0.12, size.y + 0.12, 0.05), p, Color(0.15, 0.12, 0.1), false, yaw)
+	_deco(Vector3(size.x * 0.5, size.y, 0.02), p + f * 0.03 - side * (size.x * 0.25), c, false, yaw)
+	_deco(Vector3(size.x * 0.5, size.y * 0.5, 0.02), p + f * 0.03 + side * (size.x * 0.25) + Vector3(0, size.y * 0.25, 0), Color(0.95, 0.92, 0.85), false, yaw)
+	_deco(Vector3(size.x * 0.5, size.y * 0.5, 0.02), p + f * 0.03 + side * (size.x * 0.25) - Vector3(0, size.y * 0.25, 0), Color(0.95, 0.8, 0.3), false, yaw)
+
+
+## The Shack: a rusty tin cabin behind a chain-link fence, with a porch,
+## a car on blocks, a washing line and an outhouse. One room inside: a
+## mattress behind a curtain, a sofa and a TV on a crate, a camping kitchen.
+func _shack(x0: float, z0: float, _w: float) -> Array:
+	var rust := Color(0.55, 0.42, 0.33)
+	_deco(Vector3(22.0, 0.07, 22.0), Vector3(x0 + 14.0, 0.035, z0 + 14.0), Color(0.5, 0.45, 0.36))
+	for k in 9:
+		var wp := Vector3(x0 + 4.5 + fmod(k * 7.3, 19.0), 0.1, z0 + 16.0 + fmod(k * 4.1, 8.5))
+		_deco(Vector3(0.9, 0.25, 0.7), wp, Color(0.4, 0.55, 0.28))   # weeds
+	var xa := x0 + 8.0
+	var xb := x0 + 20.0
+	var za := z0 + 6.0
+	var zb := z0 + 15.0
+	var h := 3.2
+	var mid := (xa + xb) * 0.5
+	_room(xa, za, xb, zb, h, "n", 1.4, 2.4, rust, Color(0.45, 0.3, 0.22), Color(0.42, 0.34, 0.26))
+	# Corrugated ribs outside, a patched roof and a stovepipe
+	var x := xa + 0.4
+	while x < xb - 0.2:
+		if absf(x - mid) > 0.9:
+			_deco(Vector3(0.12, h, 0.08), Vector3(x, h * 0.5, za - 0.24), rust.darkened(0.2))
+		_deco(Vector3(0.12, h, 0.08), Vector3(x, h * 0.5, zb + 0.24), rust.darkened(0.2))
+		x += 0.8
+	for k in 4:
+		_deco(Vector3(2.0, 0.08, 1.6), Vector3(xa + 2.0 + k * 2.8, h + 0.44, za + 1.5 + (k % 2) * 4.5), [Color(0.62, 0.36, 0.22), Color(0.5, 0.52, 0.5)][k % 2])
+	_deco(Vector3(0.25, 1.6, 0.25), Vector3(xb - 2.0, h + 1.0, zb - 2.0), Color(0.2, 0.2, 0.2))
+	# Porch: boards, posts, a sagging roof, an old armchair and a crate
+	_deco(Vector3(xb - xa, 0.2, 2.6), Vector3(mid, 0.1, za - 1.3), Color(0.45, 0.33, 0.22))
+	for s in [-1.0, 1.0]:
+		_solid(Vector3(0.18, 2.6, 0.18), Vector3(mid + s * 5.5, 1.3, za - 2.4), Color(0.4, 0.3, 0.2))
+	_deco(Vector3(xb - xa + 0.4, 0.15, 2.9), Vector3(mid, 2.68, za - 1.35), Color(0.5, 0.42, 0.35))
+	_solid(Vector3(0.9, 0.5, 0.8), Vector3(mid - 3.6, 0.45, za - 1.2), Color(0.45, 0.5, 0.3))
+	_deco(Vector3(0.9, 0.7, 0.2), Vector3(mid - 3.6, 0.95, za - 0.85), Color(0.4, 0.45, 0.27))
+	_solid(Vector3(0.6, 0.5, 0.6), Vector3(mid + 3.4, 0.45, za - 1.2), Color(0.55, 0.42, 0.25))
+	_deco(Vector3(0.12, 0.3, 0.12), Vector3(mid + 3.3, 0.85, za - 1.2), Color(0.35, 0.55, 0.3))
+	# Inside, west: a mattress on the floor behind a hanging sheet
+	_deco(Vector3(1.6, 0.28, 2.2), Vector3(xa + 1.2, 0.14, zb - 1.5), Color(0.75, 0.72, 0.62))
+	_deco(Vector3(0.7, 0.15, 0.4), Vector3(xa + 1.2, 0.35, zb - 0.6), Color(0.9, 0.9, 0.85))
+	_deco(Vector3(1.4, 0.06, 1.2), Vector3(xa + 1.3, 0.31, zb - 1.8), Color(0.55, 0.25, 0.25))
+	_deco(Vector3(0.5, 0.5, 0.5), Vector3(xa + 0.5, 0.25, zb - 3.0), Color(0.55, 0.42, 0.25))
+	_deco(Vector3(0.08, 0.15, 0.08), Vector3(xa + 0.5, 0.58, zb - 3.0), Color(1, 0.85, 0.5), true)
+	_deco(Vector3(0.05, 2.3, 3.6), Vector3(xa + 2.8, 1.25, zb - 1.9), Color(0.7, 0.65, 0.5))
+	_deco(Vector3(0.06, 0.06, 4.0), Vector3(xa + 2.8, 2.45, zb - 1.9), Color(0.3, 0.3, 0.3))
+	# Middle: a worn sofa, a cable-drum table with the stash, a TV on a crate
+	_sofa(Vector3(mid - 0.5, 0, zb - 1.0), 2.4, 0.0, Color(0.42, 0.45, 0.3))
+	_solid(Vector3(1.2, 0.6, 1.2), Vector3(mid - 0.5, 0.3, za + 4.6), Color(0.55, 0.4, 0.25))
+	_stash(Vector3(mid - 0.5, 0.6, za + 4.6))
+	_solid(Vector3(0.8, 0.6, 0.6), Vector3(mid - 0.5, 0.3, za + 1.0), Color(0.55, 0.42, 0.25))
+	_deco(Vector3(0.8, 0.6, 0.6), Vector3(mid - 0.5, 0.9, za + 1.0), Color(0.3, 0.3, 0.3))
+	_deco(Vector3(0.6, 0.45, 0.02), Vector3(mid - 0.5, 0.92, za + 1.31), Color(0.55, 0.75, 0.6), true)
+	_deco(Vector3(2.0, 0.03, 1.4), Vector3(mid - 0.5, 0.075, za + 3.4), Color(0.6, 0.22, 0.22))
+	# East: a camping kitchen on crates, an old fridge, a bucket
+	_solid(Vector3(0.7, 0.9, 3.0), Vector3(xb - 0.6, 0.45, za + 2.5), Color(0.52, 0.4, 0.26))
+	_deco(Vector3(0.5, 0.15, 0.6), Vector3(xb - 0.6, 0.98, za + 1.6), Color(0.3, 0.3, 0.32))
+	_deco(Vector3(0.3, 0.03, 0.3), Vector3(xb - 0.6, 1.07, za + 1.6), Color(0.35, 0.5, 1.0), true)
+	_deco(Vector3(0.35, 0.3, 0.35), Vector3(xb - 0.6, 1.05, za + 2.8), Color(0.45, 0.45, 0.48))
+	_solid(Vector3(0.8, 1.7, 0.75), Vector3(xb - 0.6, 0.85, za + 5.0), Color(0.85, 0.82, 0.7))
+	_deco(Vector3(0.45, 0.4, 0.45), Vector3(xb - 1.6, 0.2, za + 0.8), Color(0.35, 0.45, 0.6))
+	# Graffiti and a bare bulb on a wire
+	_deco(Vector3(2.0, 0.8, 0.03), Vector3(mid + 2.0, 1.7, zb - 0.22), Color(0.85, 0.2, 0.55))
+	_deco(Vector3(1.2, 0.5, 0.03), Vector3(mid + 2.6, 1.0, zb - 0.22), Color(0.2, 0.75, 0.85))
+	_deco(Vector3(0.03, 0.7, 0.03), Vector3(mid - 0.5, h - 0.35, za + 4.0), Color(0.1, 0.1, 0.1))
+	_deco(Vector3(0.18, 0.22, 0.18), Vector3(mid - 0.5, h - 0.8, za + 4.0), Color(1, 0.85, 0.55), true)
+	_lamp_inside(Vector3(mid - 0.5, h - 1.0, za + 4.0), 1.1, Color(1, 0.8, 0.5), 9.0)
+	# Yard: chain-link fence (open at the gate), a car on blocks, tyres, drums
+	var fence := Color(0.6, 0.62, 0.6)
+	_solid(Vector3(22.0, 1.6, 0.08), Vector3(x0 + 14.0, 0.8, z0 + 25.0), fence)
+	for s in [-1.0, 1.0]:
+		_solid(Vector3(0.08, 1.6, 22.0), Vector3(x0 + 14.0 + s * 11.0, 0.8, z0 + 14.0), fence)
+		_solid(Vector3(9.5, 1.6, 0.08), Vector3(x0 + 14.0 + s * 6.25, 0.8, z0 + 3.0), fence)
+	var pz := z0 + 3.0
+	while pz <= z0 + 25.0:
+		for s in [-1.0, 1.0]:
+			_deco(Vector3(0.12, 1.8, 0.12), Vector3(x0 + 14.0 + s * 11.0, 0.9, pz), Color(0.45, 0.45, 0.45))
+		pz += 2.75
+	var car := Vector3(x0 + 21.0, 0, z0 + 20.5)
+	for c in [[-1.2, -1.6], [1.2, -1.6], [-1.2, 1.6], [1.2, 1.6]]:
+		_deco(Vector3(0.45, 0.45, 0.45), car + Vector3(c[0], 0.22, c[1]), Color(0.6, 0.6, 0.58))
+	_solid(Vector3(2.0, 0.8, 4.2), car + Vector3(0, 0.85, 0), Color(0.45, 0.32, 0.28))
+	_deco(Vector3(1.8, 0.6, 2.0), car + Vector3(0, 1.55, 0.3), Color(0.38, 0.28, 0.25))
+	_deco(Vector3(1.7, 0.45, 0.05), car + Vector3(0, 1.55, -0.72), Color(0.3, 0.4, 0.45))
+	_deco(Vector3(1.0, 0.06, 1.2), car + Vector3(0.2, 1.27, -1.5), Color(0.55, 0.36, 0.22))
+	for k in 4:
+		_deco(Vector3(0.8, 0.28, 0.8), Vector3(x0 + 5.0, 0.14 + k * 0.28, z0 + 22.5), Color(0.1, 0.1, 0.1))
+	for k in 4:
+		_solid(Vector3(0.6, 0.9, 0.6), Vector3(x0 + 5.0 + k * 0.8, 0.45, z0 + 20.0), Color(0.35, 0.38, 0.3) if k % 2 == 0 else Color(0.6, 0.25, 0.15))
+	# Washing line, a dog kennel and an outhouse
+	for s in [-1.0, 1.0]:
+		_deco(Vector3(0.1, 2.0, 0.1), Vector3(mid + s * 3.0, 1.0, z0 + 18.5), Color(0.5, 0.4, 0.3))
+	_deco(Vector3(6.0, 0.03, 0.03), Vector3(mid, 1.95, z0 + 18.5), Color(0.9, 0.9, 0.9))
+	var cloth := [Color(0.9, 0.3, 0.3), Color(0.95, 0.95, 0.9), Color(0.3, 0.5, 0.85), Color(0.95, 0.8, 0.3)]
+	for k in 4:
+		_deco(Vector3(0.8, 0.7 + (k % 2) * 0.3, 0.03), Vector3(mid - 2.1 + k * 1.4, 1.55 - (k % 2) * 0.15, z0 + 18.5), cloth[k])
+	_solid(Vector3(1.0, 0.9, 1.2), Vector3(x0 + 8.0, 0.45, z0 + 21.5), Color(0.55, 0.35, 0.2))
+	_deco(Vector3(1.2, 0.15, 1.4), Vector3(x0 + 8.0, 0.95, z0 + 21.5), Color(0.5, 0.2, 0.15))
+	_deco(Vector3(0.5, 0.5, 0.03), Vector3(x0 + 8.0, 0.35, z0 + 20.89), Color(0.08, 0.06, 0.05))
+	_solid(Vector3(1.5, 2.4, 1.5), Vector3(x0 + 22.5, 1.2, z0 + 23.0), Color(0.48, 0.36, 0.24))
+	_deco(Vector3(0.9, 1.9, 0.04), Vector3(x0 + 22.5, 1.0, z0 + 22.23), Color(0.4, 0.3, 0.2))
+	_deco(Vector3(0.2, 0.2, 0.04), Vector3(x0 + 22.5, 1.75, z0 + 22.2), Color(0.95, 0.85, 0.4))
+	return [Vector3(mid, 0, za), Rect2(xa + 0.3, za + 0.3, xb - xa - 0.6, zb - za - 0.6), h]
+
+
+## The Downtown Loft: an old brick warehouse turned into one big room with
+## steel beams and factory windows. A sofa and a big TV, a kitchen with an
+## island, a pool table, a bar full of bottles, a sleeping deck up the stairs
+## with turntables underneath, a fire escape and a water tank outside.
+func _loft(x0: float, z0: float, w: float) -> Array:
+	var brick := Color(0.66, 0.32, 0.25)
+	var steel := Color(0.18, 0.18, 0.2)
+	_deco(Vector3(w - 2.0, 0.04, w - 2.0), Vector3(x0 + w * 0.5, 0.02, z0 + w * 0.5), Color(0.5, 0.48, 0.45))
+	var xa := x0 + 4.0
+	var xb := x0 + 24.0
+	var za := z0 + 4.0
+	var zb := z0 + 18.0
+	var h := 6.0
+	var mid := (xa + xb) * 0.5
+	_room(xa, za, xb, zb, h, "n", 2.0, 2.9, brick, Color(0.25, 0.25, 0.27), Color(0.52, 0.52, 0.54))
+	# Outside: brick piers, factory windows, a cornice, a water tank and a fire escape
+	for s in [-1.0, 1.0]:
+		for k in 4:
+			var wx: float = mid + s * (2.6 + k * 2.1)
+			_deco(Vector3(1.5, 2.2, 0.06), Vector3(wx, 4.1, za - 0.23), Color(0.6, 0.75, 0.85), true)
+			_deco(Vector3(1.5, 0.08, 0.08), Vector3(wx, 4.1, za - 0.27), steel)
+			_deco(Vector3(0.08, 2.2, 0.08), Vector3(wx, 4.1, za - 0.27), steel)
+			_deco(Vector3(0.35, h, 0.25), Vector3(wx + 1.05, h * 0.5, za - 0.3), brick.darkened(0.12))
+	_deco(Vector3(xb - xa + 0.8, 0.5, 0.6), Vector3(mid, h + 0.15, za - 0.3), brick.darkened(0.2))
+	_deco(Vector3(xb - xa + 0.8, 0.5, 0.6), Vector3(mid, h + 0.15, zb + 0.3), brick.darkened(0.2))
+	var tank := Vector3(xb - 4.0, h + 0.4, zb - 4.0)
+	for c in [[-1, -1], [1, -1], [-1, 1], [1, 1]]:
+		_deco(Vector3(0.15, 2.0, 0.15), tank + Vector3(c[0] * 1.1, 1.0, c[1] * 1.1), steel)
+	_deco(Vector3(2.8, 2.4, 2.8), tank + Vector3(0, 3.2, 0), Color(0.5, 0.36, 0.25))
+	_deco(Vector3(3.1, 0.6, 3.1), tank + Vector3(0, 4.6, 0), Color(0.3, 0.3, 0.32))
+	for k in 2:
+		var fy := 2.6 + k * 2.4
+		_deco(Vector3(1.4, 0.08, 4.0), Vector3(xb + 0.9, fy, za + 6.0), steel)
+		_deco(Vector3(0.06, 0.9, 4.0), Vector3(xb + 1.6, fy + 0.45, za + 6.0), steel)
+	_deco(Vector3(0.5, 5.0, 0.06), Vector3(xb + 0.9, 2.5, za + 8.1), steel)
+	# Front steps, an awning, planters
+	_deco(Vector3(3.0, 0.15, 1.0), Vector3(mid, 0.08, za - 0.7), Color(0.6, 0.6, 0.6))
+	_deco(Vector3(3.4, 0.12, 1.6), Vector3(mid, 3.2, za - 0.8), steel)
+	for s in [-1.0, 1.0]:
+		_solid(Vector3(0.8, 0.7, 0.8), Vector3(mid + s * 2.4, 0.35, za - 0.8), Color(0.3, 0.3, 0.32))
+		_deco(Vector3(0.7, 0.6, 0.7), Vector3(mid + s * 2.4, 0.95, za - 0.8), Color(0.25, 0.55, 0.3))
+	# Inside: steel beams and a duct under the roof, factory windows on the side walls
+	for k in 5:
+		_deco(Vector3(xb - xa, 0.35, 0.25), Vector3(mid, h - 0.35, za + 1.5 + k * 2.8), steel)
+	_deco(Vector3(0.6, 0.6, zb - za), Vector3(xa + 3.0, h - 0.9, (za + zb) * 0.5), Color(0.7, 0.72, 0.75))
+	for side in [xa + 0.22, xb - 0.22]:
+		for k in 3:
+			_deco(Vector3(0.04, 2.8, 2.8), Vector3(side, 3.4, za + 2.5 + k * 3.4), Color(0.62, 0.78, 0.9), true)
+			_deco(Vector3(0.06, 0.07, 2.8), Vector3(side, 3.4, za + 2.5 + k * 3.4), steel)
+	# Living corner (front west): L-sofa, rug, coffee table with the stash, a big TV
+	_deco(Vector3(5.0, 0.03, 4.0), Vector3(xa + 4.0, 0.075, za + 4.5), Color(0.82, 0.78, 0.7))
+	_sofa(Vector3(xa + 5.6, 0, za + 4.5), 3.2, -PI / 2, Color(0.25, 0.2, 0.18))
+	_sofa(Vector3(xa + 3.6, 0, za + 6.6), 2.4, 0.0, Color(0.25, 0.2, 0.18))
+	_solid(Vector3(1.4, 0.4, 0.9), Vector3(xa + 3.8, 0.2, za + 4.5), Color(0.15, 0.12, 0.1))
+	_stash(Vector3(xa + 3.8, 0.4, za + 4.5))
+	_solid(Vector3(0.5, 0.5, 2.6), Vector3(xa + 0.5, 0.25, za + 4.5), Color(0.15, 0.15, 0.17))
+	_tv(Vector3(xa + 0.3, 1.9, za + 4.5), PI / 2, 2.6)
+	_plant(Vector3(xa + 0.7, 0, za + 1.0), 1.5)
+	_deco(Vector3(0.06, 1.7, 0.06), Vector3(xa + 6.4, 0.85, za + 7.0), steel)
+	_deco(Vector3(0.45, 0.35, 0.45), Vector3(xa + 6.4, 1.8, za + 7.0), Color(1, 0.9, 0.7), true)
+	# Kitchen along the back wall, an island with stools, lights over it
+	_solid(Vector3(8.0, 0.95, 0.75), Vector3(xa + 4.5, 0.47, zb - 0.6), Color(0.22, 0.22, 0.24))
+	_deco(Vector3(8.0, 0.05, 0.8), Vector3(xa + 4.5, 0.97, zb - 0.6), Color(0.9, 0.9, 0.88))
+	_deco(Vector3(8.0, 0.9, 0.4), Vector3(xa + 4.5, 2.4, zb - 0.4), Color(0.85, 0.85, 0.82))
+	_solid(Vector3(0.9, 2.1, 0.8), Vector3(xa + 9.1, 1.05, zb - 0.6), Color(0.75, 0.77, 0.8))
+	_deco(Vector3(0.7, 0.05, 0.5), Vector3(xa + 2.5, 1.0, zb - 0.6), Color(0.1, 0.1, 0.1))
+	_solid(Vector3(3.2, 0.95, 1.2), Vector3(xa + 4.5, 0.47, zb - 3.4), Color(0.22, 0.22, 0.24))
+	_deco(Vector3(3.3, 0.05, 1.3), Vector3(xa + 4.5, 0.97, zb - 3.4), Color(0.9, 0.9, 0.88))
+	for k in 3:
+		_deco(Vector3(0.4, 0.75, 0.4), Vector3(xa + 3.3 + k * 1.2, 0.38, zb - 4.4), Color(0.75, 0.55, 0.25))
+		_deco(Vector3(0.03, 1.8, 0.03), Vector3(xa + 3.3 + k * 1.2, h - 1.3, zb - 3.4), steel)
+		_deco(Vector3(0.35, 0.3, 0.35), Vector3(xa + 3.3 + k * 1.2, h - 2.3, zb - 3.4), Color(1, 0.85, 0.55), true)
+	# Pool table (front east)
+	var pt := Vector3(xb - 5.0, 0, za + 5.0)
+	_solid(Vector3(2.4, 0.85, 1.4), pt + Vector3(0, 0.42, 0), Color(0.35, 0.2, 0.12))
+	_deco(Vector3(2.1, 0.03, 1.1), pt + Vector3(0, 0.86, 0), Color(0.1, 0.5, 0.25))
+	var balls := [Color(1, 1, 1), Color(0.95, 0.8, 0.1), Color(0.15, 0.3, 0.85), Color(0.85, 0.15, 0.15), Color(0.5, 0.15, 0.6), Color(0.1, 0.1, 0.1)]
+	for k in balls.size():
+		_deco(Vector3(0.08, 0.08, 0.08), pt + Vector3(-0.7 + k * 0.3, 0.92, -0.25 + (k % 3) * 0.25), balls[k])
+	_deco(Vector3(1.4, 0.03, 0.03), pt + Vector3(0.2, 0.93, 0.4), Color(0.8, 0.65, 0.4), false, 0.3)
+	_deco(Vector3(0.9, 0.05, 1.0), pt + Vector3(0, h - 1.6, 0), Color(0.1, 0.4, 0.2))
+	_deco(Vector3(0.7, 0.03, 0.8), pt + Vector3(0, h - 1.65, 0), Color(1, 0.95, 0.8), true)
+	# Bar along the front wall (east of the door) with glowing bottles on shelves
+	_solid(Vector3(5.0, 1.1, 0.7), Vector3(xb - 3.6, 0.55, za + 1.4), Color(0.3, 0.18, 0.1))
+	_deco(Vector3(5.1, 0.06, 0.8), Vector3(xb - 3.6, 1.12, za + 1.4), Color(0.12, 0.12, 0.12))
+	var bottle := [Color(0.3, 0.8, 0.4), Color(0.9, 0.6, 0.2), Color(0.6, 0.2, 0.15), Color(0.85, 0.85, 0.95), Color(0.3, 0.5, 0.9)]
+	for row in 2:
+		_deco(Vector3(5.0, 0.06, 0.3), Vector3(xb - 3.6, 1.8 + row * 0.6, za + 0.38), Color(0.3, 0.18, 0.1))
+		for k in 12:
+			_deco(Vector3(0.1, 0.32, 0.1), Vector3(xb - 5.9 + k * 0.42, 2.0 + row * 0.6, za + 0.38), bottle[(k + row) % 5], true)
+	for k in 3:
+		_deco(Vector3(0.4, 0.8, 0.4), Vector3(xb - 5.0 + k * 1.4, 0.4, za + 2.4), Color(0.2, 0.2, 0.22))
+	var neon := _sign("LOFT", Vector3(xb - 3.6, 3.6, za + 0.25), 0.0, 120, Color(1.0, 0.3, 0.75), 0.02)
+	neon.outline_modulate = Color(0.6, 0.0, 0.4)
+	# Sleeping deck (back east) up a flight of steps, turntables underneath
+	_solid(Vector3(6.0, 0.3, 4.0), Vector3(xb - 3.2, 3.0, zb - 2.2), Color(0.35, 0.25, 0.18))
+	_solid(Vector3(0.25, 2.85, 0.25), Vector3(xb - 6.0, 1.42, zb - 4.0), steel)
+	_deco(Vector3(4.6, 0.9, 0.06), Vector3(xb - 3.9, 3.6, zb - 4.2), steel)
+	_deco(Vector3(2.2, 0.4, 2.4), Vector3(xb - 3.0, 3.35, zb - 1.6), Color(0.9, 0.9, 0.92))
+	_deco(Vector3(2.2, 0.2, 1.6), Vector3(xb - 3.0, 3.6, zb - 1.9), Color(0.2, 0.25, 0.4))
+	for k in 8:
+		_solid(Vector3(1.2, (k + 1) * 0.375, 0.5), Vector3(xb - 0.8, (k + 1) * 0.1875, zb - 8.2 + 0.25 + k * 0.5), Color(0.35, 0.25, 0.18))
+	_solid(Vector3(2.0, 0.9, 0.7), Vector3(xb - 3.5, 0.45, zb - 1.0), Color(0.15, 0.15, 0.17))
+	for s in [-1.0, 1.0]:
+		_deco(Vector3(0.45, 0.06, 0.45), Vector3(xb - 3.5 + s * 0.5, 0.93, zb - 1.0), Color(0.05, 0.05, 0.05))
+		_solid(Vector3(0.6, 1.2, 0.6), Vector3(xb - 3.5 + s * 1.6, 0.6, zb - 0.6), Color(0.1, 0.1, 0.12))
+	_lamp_inside(Vector3(xa + 4.5, h - 1.5, za + 5.0), 1.3, Color(1, 0.88, 0.7), 11.0)
+	_lamp_inside(Vector3(xb - 5.0, h - 1.5, zb - 4.0), 1.2, Color(1, 0.6, 0.85), 11.0)
+	return [Vector3(mid, 0, za), Rect2(xa + 0.3, za + 0.3, xb - xa - 0.6, zb - za - 0.6), h]
+
+
+## The Hillside Villa: white walls, a big glass front and a red tile roof.
+## A living room with a fireplace, a dining table for six, a bedroom, a
+## kitchen; out the back a pool with loungers, a hot tub, palms and hedges.
+func _villa(x0: float, z0: float, w: float) -> Array:
+	var white := Color(0.95, 0.94, 0.9)
+	var wood := Color(0.55, 0.38, 0.24)
+	_deco(Vector3(w - 2.0, 0.04, w - 2.0), Vector3(x0 + w * 0.5, 0.02, z0 + w * 0.5), Color(0.38, 0.6, 0.32))
+	var xa := x0 + 3.0
+	var xb := x0 + 25.0
+	var za := z0 + 3.5
+	var zb := z0 + 15.5
+	var h := 4.2
+	var mid := (xa + xb) * 0.5
+	var split := za + 7.0
+	_room(xa, za, xb, zb, h, "n", 2.0, 2.8, white, Color(0.75, 0.42, 0.3), Color(0.85, 0.8, 0.72))
+	# Outside: a deep roof overhang, glass on both sides of the door, wood panels, lamps
+	_deco(Vector3(xb - xa + 2.0, 0.25, zb - za + 2.0), Vector3(mid, h + 0.45, (za + zb) * 0.5), Color(0.72, 0.38, 0.27))
+	for s in [-1.0, 1.0]:
+		_deco(Vector3(6.5, 2.6, 0.06), Vector3(mid + s * 5.0, 1.6, za - 0.23), Color(0.6, 0.78, 0.88), true)
+		for k in 4:
+			_deco(Vector3(0.08, 2.6, 0.1), Vector3(mid + s * (1.75 + k * 2.15), 1.6, za - 0.27), Color(0.2, 0.2, 0.22))
+		_deco(Vector3(1.6, h, 0.1), Vector3(mid + s * 9.6, h * 0.5, za - 0.26), wood)
+		_deco(Vector3(0.2, 0.3, 0.2), Vector3(mid + s * 1.4, 2.6, za - 0.35), Color(1, 0.95, 0.8), true)
+	_deco(Vector3(2.4, 0.1, 3.0), Vector3(mid, 0.05, za - 1.5), Color(0.75, 0.72, 0.68))
+	# Inside walls: front rooms / back rooms, and bedroom / kitchen
+	_solid(Vector3(mid - 1.0 - xa, h, 0.2), Vector3((xa + mid - 1.0) * 0.5, h * 0.5, split), white)
+	_solid(Vector3(xb - mid - 1.0, h, 0.2), Vector3((xb + mid + 1.0) * 0.5, h * 0.5, split), white)
+	_solid(Vector3(0.2, h, zb - split - 1.6), Vector3(mid, h * 0.5, (split + 1.6 + zb) * 0.5), white)
+	# Living room (front west): white L-sofa, glass table with the stash, fireplace, art
+	_deco(Vector3(5.0, 0.03, 3.6), Vector3(xa + 4.5, 0.075, za + 3.5), Color(0.55, 0.6, 0.65))
+	_sofa(Vector3(xa + 4.5, 0, za + 5.6), 3.6, 0.0, Color(0.93, 0.93, 0.9))
+	_sofa(Vector3(xa + 7.0, 0, za + 3.4), 2.2, -PI / 2, Color(0.93, 0.93, 0.9))
+	_solid(Vector3(1.6, 0.4, 0.9), Vector3(xa + 4.5, 0.2, za + 3.6), Color(0.7, 0.85, 0.9))
+	_stash(Vector3(xa + 4.5, 0.4, za + 3.6))
+	_solid(Vector3(0.6, 1.4, 2.4), Vector3(xa + 0.5, 0.7, za + 3.6), Color(0.6, 0.58, 0.55))
+	_deco(Vector3(0.1, 0.55, 1.4), Vector3(xa + 0.82, 0.5, za + 3.6), Color(1.0, 0.5, 0.15), true)
+	_deco(Vector3(0.3, 2.8, 1.2), Vector3(xa + 0.35, 2.8, za + 3.6), Color(0.6, 0.58, 0.55))
+	_picture(Vector3(xa + 0.24, 2.6, za + 1.2), PI / 2, Vector2(1.4, 1.0), Color(0.2, 0.45, 0.8))
+	_tv(Vector3(mid - 1.3, 1.7, za + 0.3), PI, 2.2)
+	_plant(Vector3(xa + 0.8, 0, za + 6.2), 1.4)
+	# Dining (front east): a table for six under a chandelier, a sideboard
+	var dt := Vector3(xb - 5.0, 0, za + 3.6)
+	_solid(Vector3(3.0, 0.78, 1.3), dt + Vector3(0, 0.39, 0), wood)
+	for k in 3:
+		for s in [-1.0, 1.0]:
+			_deco(Vector3(0.5, 0.95, 0.5), dt + Vector3(-1.0 + k, 0.48, s * 1.05), Color(0.85, 0.82, 0.75))
+	for k in 3:
+		_deco(Vector3(0.2, 0.25, 0.2), dt + Vector3(-1.0 + k, 0.9, 0), Color(0.95, 0.95, 1.0))
+	_deco(Vector3(1.2, 0.25, 0.5), dt + Vector3(0, h - 0.9, 0), Color(1, 0.9, 0.6), true)
+	_deco(Vector3(0.03, 0.6, 0.03), dt + Vector3(0, h - 0.4, 0), Color(0.75, 0.65, 0.3))
+	_solid(Vector3(0.6, 0.9, 2.6), Vector3(xb - 0.5, 0.45, za + 3.6), wood)
+	_picture(Vector3(xb - 0.24, 2.4, za + 3.6), -PI / 2, Vector2(1.8, 1.1), Color(0.85, 0.35, 0.25))
+	_plant(Vector3(xb - 0.8, 0, za + 6.2), 1.6)
+	# Bedroom (back west): a big bed, nightstands with lamps, a wardrobe
+	var bed := Vector3(xa + 3.5, 0, zb - 1.6)
+	_solid(Vector3(2.4, 0.55, 2.6), bed + Vector3(0, 0.27, 0), Color(0.3, 0.22, 0.16))
+	_deco(Vector3(2.3, 0.25, 2.4), bed + Vector3(0, 0.65, -0.05), Color(0.97, 0.97, 0.97))
+	_deco(Vector3(2.3, 0.12, 1.4), bed + Vector3(0, 0.8, -0.5), Color(0.75, 0.2, 0.25))
+	_deco(Vector3(2.6, 1.3, 0.15), bed + Vector3(0, 0.9, 1.25), Color(0.3, 0.22, 0.16))
+	for s in [-1.0, 1.0]:
+		_deco(Vector3(0.7, 0.15, 0.35), bed + Vector3(s * 0.6, 0.85, 0.95), Color(0.95, 0.95, 0.95))
+		_solid(Vector3(0.5, 0.55, 0.5), bed + Vector3(s * 1.6, 0.27, 0.9), wood)
+		_deco(Vector3(0.25, 0.35, 0.25), bed + Vector3(s * 1.6, 0.75, 0.9), Color(1, 0.9, 0.7), true)
+	_solid(Vector3(2.4, 2.4, 0.7), Vector3(xa + 1.6, 1.2, split + 0.5), wood)
+	_deco(Vector3(3.0, 0.03, 2.0), bed + Vector3(0, 0.08, -2.2), Color(0.85, 0.8, 0.7))
+	# Kitchen (back east): counters on two walls, an island, a fridge
+	_solid(Vector3(xb - mid - 0.6, 0.95, 0.7), Vector3((mid + xb) * 0.5 + 0.2, 0.47, zb - 0.6), Color(0.9, 0.9, 0.9))
+	_deco(Vector3(xb - mid - 0.6, 0.05, 0.75), Vector3((mid + xb) * 0.5 + 0.2, 0.97, zb - 0.6), Color(0.25, 0.25, 0.27))
+	_solid(Vector3(0.7, 0.95, 2.4), Vector3(xb - 0.6, 0.47, zb - 2.6), Color(0.9, 0.9, 0.9))
+	_solid(Vector3(0.9, 2.1, 0.8), Vector3(xb - 0.6, 1.05, split + 0.7), Color(0.75, 0.77, 0.8))
+	_solid(Vector3(2.4, 0.95, 1.0), Vector3(mid + 4.5, 0.47, zb - 2.8), Color(0.55, 0.38, 0.24))
+	_deco(Vector3(2.5, 0.05, 1.1), Vector3(mid + 4.5, 0.97, zb - 2.8), Color(0.25, 0.25, 0.27))
+	_deco(Vector3(0.6, 0.35, 0.4), Vector3(mid + 4.0, 1.15, zb - 2.8), Color(0.9, 0.55, 0.2))
+	_lamp_inside(Vector3(xa + 5.0, h - 0.6, za + 3.5), 1.2, Color(1, 0.93, 0.85), 9.0)
+	_lamp_inside(Vector3(xb - 5.0, h - 0.6, za + 3.5), 1.1, Color(1, 0.9, 0.75), 9.0)
+	_lamp_inside(Vector3(mid, h - 0.6, zb - 2.5), 1.0, Color(1, 0.9, 0.8), 9.0)
+	# Out the back: a pool with a tiled edge, loungers, umbrellas, a hot tub, palms, hedges
+	var pool := Vector3(x0 + 12.0, 0, z0 + 21.5)
+	_deco(Vector3(11.0, 0.12, 5.6), pool + Vector3(0, 0.06, 0), Color(0.92, 0.92, 0.88))
+	_deco(Vector3(10.0, 0.13, 4.6), pool + Vector3(0, 0.07, 0), Color(0.2, 0.65, 0.92), true)
+	_deco(Vector3(0.6, 0.6, 0.06), pool + Vector3(5.3, 0.4, -1.5), Color(0.85, 0.85, 0.88))
+	for k in 3:
+		var lp := Vector3(x0 + 5.0 + k * 2.2, 0, z0 + 17.6)
+		_deco(Vector3(0.8, 0.3, 1.9), lp + Vector3(0, 0.25, 0), Color(0.95, 0.95, 0.95))
+		_deco(Vector3(0.8, 0.5, 0.15), lp + Vector3(0, 0.55, 0.85), Color(0.95, 0.95, 0.95))
+		_deco(Vector3(0.7, 0.06, 1.6), lp + Vector3(0, 0.42, -0.05), [Color(0.95, 0.5, 0.2), Color(0.2, 0.6, 0.85), Color(0.95, 0.85, 0.3)][k])
+	for s in [0.0, 1.0]:
+		var up := Vector3(x0 + 6.0 + s * 12.0, 0, z0 + 25.0)
+		_deco(Vector3(0.08, 2.4, 0.08), up + Vector3(0, 1.2, 0), Color(0.9, 0.9, 0.9))
+		_deco(Vector3(2.4, 0.15, 2.4), up + Vector3(0, 2.4, 0), Color(0.9, 0.3, 0.25) if s == 0.0 else Color(0.95, 0.95, 0.9))
+	var tub := Vector3(x0 + 21.5, 0, z0 + 22.0)
+	_solid(Vector3(2.4, 0.7, 2.4), tub + Vector3(0, 0.35, 0), wood)
+	_deco(Vector3(2.0, 0.05, 2.0), tub + Vector3(0, 0.71, 0), Color(0.4, 0.8, 0.95), true)
+	_deco(Vector3(1.2, 0.9, 0.7), Vector3(x0 + 4.0, 0.45, z0 + 24.5), Color(0.2, 0.2, 0.22))
+	for p in [Vector3(x0 + 2.5, 0, z0 + 18.0), Vector3(x0 + 25.5, 0, z0 + 18.0), Vector3(x0 + 25.0, 0, z0 + 26.0)]:
+		_trunk(Vector3(0.35, 5.0, 0.35), p + Vector3(0, 2.5, 0), Color(0.55, 0.42, 0.28), true)
+		for a in 5:
+			var dir := Vector3(1, 0, 0).rotated(Vector3.UP, a * TAU / 5.0)
+			_deco(Vector3(2.4, 0.12, 0.6), p + Vector3(0, 5.0, 0) + dir * 1.1, Color(0.2, 0.55, 0.25), false, a * TAU / 5.0)
+	var hedge := Color(0.18, 0.42, 0.2)
+	_solid(Vector3(w - 3.0, 1.3, 0.8), Vector3(x0 + w * 0.5, 0.65, z0 + 27.0), hedge)
+	for s in [-1.0, 1.0]:
+		_solid(Vector3(0.8, 1.3, 10.0), Vector3(x0 + w * 0.5 + s * 13.0, 0.65, z0 + 22.0), hedge)
+	for p in [Vector3(x0 + 9.0, 0, z0 + 18.5), Vector3(x0 + 17.0, 0, z0 + 18.5)]:
+		_deco(Vector3(0.12, 1.1, 0.12), p + Vector3(0, 0.55, 0), Color(0.2, 0.2, 0.22))
+		_deco(Vector3(0.3, 0.3, 0.3), p + Vector3(0, 1.2, 0), Color(1, 0.92, 0.7), true)
+	return [Vector3(mid, 0, za), Rect2(xa + 0.3, za + 0.3, xb - xa - 0.6, zb - za - 0.6), h]
+
+
+# ---------------------------------------------------------------- Cubeburg Aviation
+
+## The plane shop just inside the airfield's main entrance: a showroom with
+## a model plane, posters and a counter; bought planes wait on the apron behind.
+func _plane_shop() -> void:
+	var r := PLANE_SHOP
+	var xa := r.position.x
+	var za := r.position.y
+	var xb := r.end.x
+	var zb := r.end.y
+	var cx := (xa + xb) * 0.5
+	var blue := Color(0.15, 0.3, 0.6)
+	_room(xa, za, xb, zb, 5.0, "n", 3.0, 3.0, Color(0.92, 0.93, 0.95), blue, Color(0.82, 0.82, 0.8))
+	_deco(Vector3(xb - xa + 4.0, 0.04, 6.2), Vector3(cx, 0.02, za - 3.0), Color(0.55, 0.55, 0.52))
+	for s in [-1.0, 1.0]:
+		_deco(Vector3(7.0, 2.6, 0.06), Vector3(cx + s * 6.0, 1.7, za - 0.23), Color(0.6, 0.78, 0.92), true)
+	_deco(Vector3(xb - xa, 1.0, 0.3), Vector3(cx, 4.4, za - 0.4), blue)
+	_sign("CUBEBURG AVIATION", Vector3(cx, 4.45, za - 0.58), PI, 90, Color(1, 1, 1), 0.013)
+	_sign("PLANES FOR SALE", Vector3(cx, 3.35, za - 0.3), PI, 46, Color(1, 0.85, 0.3), 0.012)
+	# Showroom: a model plane on a plinth, posters with the planes, a counter
+	var mp := Vector3(cx, 0, za + 6.0)
+	_solid(Vector3(2.0, 0.8, 2.0), mp + Vector3(0, 0.4, 0), Color(0.3, 0.3, 0.33))
+	_deco(Vector3(3.2, 0.55, 0.55), mp + Vector3(0, 1.6, 0), Color(0.95, 0.95, 0.95))
+	_deco(Vector3(0.6, 0.08, 4.4), mp + Vector3(0.3, 1.9, 0), Color(0.85, 0.2, 0.15))
+	_deco(Vector3(0.4, 0.6, 0.06), mp + Vector3(-1.5, 2.0, 0), Color(0.85, 0.2, 0.15))
+	_deco(Vector3(0.3, 0.06, 1.4), mp + Vector3(-1.5, 1.65, 0), Color(0.85, 0.2, 0.15))
+	_deco(Vector3(0.06, 0.8, 0.12), mp + Vector3(1.65, 1.6, 0), Color(0.15, 0.15, 0.15))
+	_deco(Vector3(0.12, 0.6, 0.12), mp + Vector3(0, 1.0, 0), Color(0.6, 0.6, 0.62))
+	var names := [["TRAINER", Color(0.95, 0.75, 0.2)], ["TOURER", Color(0.2, 0.5, 0.9)], ["SPORT", Color(0.85, 0.2, 0.2)]]
+	for k in 3:
+		var pp := Vector3(xa + 4.0 + k * 7.0, 2.3, zb - 0.24)
+		_deco(Vector3(3.0, 1.8, 0.04), pp, names[k][1])
+		_deco(Vector3(2.0, 0.3, 0.02), pp + Vector3(0, 0.1, -0.04), Color(1, 1, 1))
+		_sign(names[k][0], pp + Vector3(0, -0.55, -0.06), PI, 48, Color(1, 1, 1), 0.01)
+	_solid(Vector3(4.0, 1.05, 0.8), Vector3(xb - 4.0, 0.52, zb - 2.6), blue)
+	_deco(Vector3(4.1, 0.06, 0.9), Vector3(xb - 4.0, 1.07, zb - 2.6), Color(0.9, 0.9, 0.9))
+	_deco(Vector3(0.6, 0.45, 0.05), Vector3(xb - 4.5, 1.35, zb - 2.5), Color(0.3, 0.8, 1.0), true)
+	_plant(Vector3(xa + 0.8, 0, za + 1.0), 1.3)
+	_plant(Vector3(xb - 0.8, 0, za + 1.0), 1.3)
+	for k in 2:
+		_lamp_inside(Vector3(xa + 6.0 + k * 10.0, 4.3, (za + zb) * 0.5), 1.3, Color(1, 0.97, 0.92), 12.0)
+	# The apron behind, with two numbered stands
+	_deco(Vector3(xb - xa + 14.0, 0.04, 30.0), Vector3(cx + 5.0, 0.02, zb + 16.0), Color(0.55, 0.55, 0.52))
+	plane_shop_spots = []
+	for k in 2:
+		var sp := Vector3(cx + 2.0, 0.05, zb + 9.0 + k * 14.0)
+		plane_shop_spots.append(sp)
+		_deco(Vector3(9.0, 0.06, 0.3), sp + Vector3(0, 0.0, -5.5), Color(0.95, 0.8, 0.15))
+		var num := _sign("%d" % (k + 1), sp + Vector3(-4.0, 0.07, 0), 0.0, 200, Color(0.95, 0.8, 0.15), 0.01)
+		num.rotation = Vector3(-PI / 2, 0, 0)
+
+
+# ---------------------------------------------------------------- street dealers and the maps
+
+func _dealer_posts() -> void:
+	dealer_posts = []
+	for c in DEALER_CORNERS:
+		dealer_posts.append([intersection(c) + Vector3(7.6, 0, 7.6), PI * 0.75])
+
+
+## Everything the minimap and the big map (M) mark.
+func _landmarks() -> void:
+	landmarks.append({"kind": "police", "pos": station_door, "name": "Police station"})
+	landmarks.append({"kind": "cars", "pos": Vector3(DEALER_BLOCK.x * B + 20.0, 0, DEALER_BLOCK.y * B + 20.0), "name": "Cubeburg Motors"})
+	landmarks.append({"kind": "clinic", "pos": corner_pos(CLINIC), "name": "Clinic"})
+	landmarks.append({"kind": "prison", "pos": PRISON_GATE, "name": "Prison"})
+	landmarks.append({"kind": "planes", "pos": Vector3(PLANE_SHOP.get_center().x, 0, PLANE_SHOP.position.y), "name": "Cubeburg Aviation"})
+	landmarks.append({"kind": "hangar", "pos": Vector3(HANGAR_RECT.position.x, 0, HANGAR_RECT.get_center().y), "name": "Private hangar"})
+	landmarks.append({"kind": "base", "pos": Vector3(GATE_X, 0, BASE_Z), "name": "Air base"})
+	for i in properties.size():
+		landmarks.append({"kind": "property", "pos": properties[i].door, "name": properties[i].name, "i": i})
+	for d in dealer_posts:
+		landmarks.append({"kind": "drugs", "pos": d[0], "name": "Drug dealer"})
 
 
 # ---------------------------------------------------------------- the interrogation rooms

@@ -8,6 +8,8 @@ extends CharacterBody3D
 ## Soldiers (role "soldier") guard the air base gate and fire on intruders.
 ## Suspects (role "suspect") are AI criminals for cop players: masked, armed,
 ## they run or shoot it out, and give up when held at gunpoint or hurt.
+## Dealers (role "dealer") stand on a street corner selling drugs (estate.gd);
+## a cop can bust them.
 
 const Humanoid = preload("res://scripts/humanoid.gd")
 
@@ -31,8 +33,8 @@ var threat := Vector3.ZERO
 var shoot_cd := 1.0
 var cash := 0
 var stuck_t := 0.0
-var role := "ped"     # ped | clerk | suspect | soldier
-var home := Vector3.ZERO      # soldier: their post
+var role := "ped"     # ped | clerk | suspect | soldier | dealer
+var home := Vector3.ZERO      # soldier, dealer: their post
 var home_yaw := 0.0
 var seat_car: Node3D = null   # suspect in the back of this car
 var _aim_t := 0.0
@@ -78,6 +80,16 @@ func _ready() -> void:
 		home = global_position
 		model.rotation.y = home_yaw
 		state = "guard"
+		return
+	elif role == "dealer":
+		add_to_group("dealer")
+		model.build(Color(0.35, 0.18, 0.45), Color(0.12, 0.12, 0.16), SKINS.pick_random(), HAIRS.pick_random(), Color(0.3, 0.15, 0.4))
+		health = 60.0
+		cash = randi_range(150, 400)
+		model.set_gun(false)
+		home = global_position
+		model.rotation.y = home_yaw
+		state = "dealer"
 		return
 	elif role == "suspect":
 		add_to_group("suspect")
@@ -151,6 +163,9 @@ func _physics_process(delta: float) -> void:
 		return
 	if role == "soldier":
 		_soldier(delta)
+		return
+	if role == "dealer":
+		_dealer(delta)
 		return
 	_lod_acc += delta
 	var every := _lod_every()
@@ -306,7 +321,7 @@ func panic(from: Vector3) -> void:
 		if not dead and state == "clerk":
 			cower()
 		return
-	if dead or is_cop or state == "handsup" or role == "soldier":
+	if dead or is_cop or state == "handsup" or role == "soldier" or role == "dealer":
 		return
 	if role == "suspect":
 		if state == "walk":
@@ -319,7 +334,7 @@ func panic(from: Vector3) -> void:
 
 
 func rob(_robber: Node) -> void:
-	if dead or is_cop or state == "handsup" or role == "clerk":
+	if dead or is_cop or state == "handsup" or role == "clerk" or role == "dealer":
 		return
 	state = "handsup"
 	state_t = 1.8
@@ -339,6 +354,8 @@ func calm_down() -> void:
 
 
 func take_damage(amount: float, src: Node, pos = null) -> void:
+	if state == "seated" or state == "jailed":
+		return    # in the back of a police car, or in the interrogation room
 	if dead:
 		_hit_corpse(amount, src, pos)
 		return
@@ -537,6 +554,35 @@ func _surrender() -> void:
 	model.hands_up = true
 	if Game.player.global_position.distance_to(global_position) < 40.0:
 		Game.say("The suspect gives up. Walk up and hold E to cuff him.")
+
+
+## A street dealer: hangs about on the corner, keeps an eye on whoever comes close.
+func _dealer(delta: float) -> void:
+	var p := Game.player_body()
+	var d := global_position.distance_to(p.global_position)
+	_near = d < 60.0
+	velocity = Vector3(0, velocity.y - 9.8 * delta, 0)
+	move_and_slide()
+	if state == "busted":
+		state_t -= delta
+		if state_t <= 0.0:
+			queue_free()
+		return
+	var want := home_yaw
+	if d < 9.0:
+		var to := p.global_position - global_position
+		want = atan2(-to.x, -to.z)
+	model.rotation.y = lerp_angle(model.rotation.y, want, clampf(4.0 * delta, 0.0, 1.0))
+	if _near:
+		model.animate(0.0, delta)
+
+
+## A cop caught us dealing: hands up, then we're taken away.
+func busted() -> void:
+	state = "busted"
+	state_t = 2.5
+	model.hands_up = true
+	model.cuffed = false
 
 
 func cuff(_cop: Node) -> void:

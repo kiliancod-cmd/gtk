@@ -1,16 +1,18 @@
 extends Node
 ## Things you buy and keep.
 ##
-## Properties: three places in town that convicts can buy (the Shack, the
-## Downtown Loft, the Hillside Villa). Each belongs to one player at a time
-## (online everybody sees whose it is). Inside your own place you can buy and
-## take drugs, and it is a hideout: the heat dies down much faster in there.
-## Drugs are made-up stuff with a short effect each (and a screen that
-## wobbles). Take too much in a short time and you pass out.
+## Properties: three places in town that convicts can buy at Cubeburg Realty
+## (the Shack, the Downtown Loft, the Hillside Villa). Each belongs to one
+## player at a time (online everybody sees whose it is). Inside your own place
+## you can buy and take drugs, and it is a hideout: the heat dies down much
+## faster in there. Drugs are made-up stuff with a short effect each (and a
+## screen that wobbles). Take too much in a short time and you pass out.
+## Street dealers on three corners sell the same stuff dearer, out in the
+## open where a cop might see; a cop can bust them.
 ##
-## The private hangar at the airfield: rent a bay ($20,000), buy planes there
-## and keep up to four of them. Planes in your bay are safe even when you get
-## busted; a plane you leave outside is not.
+## Cubeburg Aviation, inside the airfield's main entrance, sells planes. They
+## go to your bay in the private hangar if you rent one ($20,000, room for
+## four, safe even when you get busted), otherwise onto the apron outside.
 ##
 ## Keys 1 to 5 drive the menus (like the gun shop). Owned by story.gd.
 
@@ -29,6 +31,8 @@ const DRUGS := [    # id, name, price, what it does, how long (s)
 	["numb", "Numb", 250, "bullets hurt half as much", 60.0],
 	["rainbow", "Rainbow", 400, "the world melts and you jump like a cat", 45.0],
 ]
+const STREET_PRICE := 1.5 # dealers on the street charge this much more
+const DEALER_BUST := 250   # what a cop gets for busting one
 const OVERDOSE := 4        # this many doses within OD_WINDOW and you pass out
 const OD_WINDOW := 120.0
 
@@ -132,6 +136,29 @@ func in_hangar() -> bool:
 	return p != null and p.vehicle == null and Game.city.in_hangar(p.global_position)
 
 
+func in_plane_shop() -> bool:
+	var p := Game.player
+	return p != null and p.vehicle == null and Game.city.in_plane_shop(p.global_position)
+
+
+func in_realty() -> bool:
+	for s in get_tree().get_nodes_in_group("store"):
+		if s.realty and s.player_in:
+			return true
+	return false
+
+
+## A street dealer right next to us (still in business), if any.
+func dealer_near() -> Node3D:
+	var p := Game.player
+	if p == null or p.vehicle or p.dead:
+		return null
+	for n in get_tree().get_nodes_in_group("dealer"):
+		if not n.dead and n.state == "dealer" and n.global_position.distance_to(p.global_position) < 2.8:
+			return n
+	return null
+
+
 ## In our own place: the police lose track of us quickly.
 func hideout() -> bool:
 	var i := here()
@@ -141,6 +168,15 @@ func hideout() -> bool:
 # ---------------------------------------------------------------- prompts and menus
 
 func hint() -> String:
+	if in_realty():
+		return "Cubeburg Realty: press 1 to 3 to buy (menu on the left)"
+	if in_plane_shop():
+		return "Cubeburg Aviation: press 1 to 3 to buy a plane (menu on the left)"
+	var d := dealer_near()
+	if d:
+		if Net.my_team == "cop":
+			return "E  bust the drug dealer"
+		return "Drug dealer: press 1 to 4 (menu on the left)"
 	var i := _at_door()
 	if i < 0:
 		i = here()
@@ -150,37 +186,58 @@ func hint() -> String:
 			return "Your place: %s. Press 1 to 4 to buy and take something" % pr.name if here() == i else ""
 		if owners.has(i):
 			return "%s belongs to %s" % [pr.name, owner_names.get(i, "someone")]
-		if Net.my_team == "cop":
-			return "%s is for sale (to civilians, not officers on duty)" % pr.name
-		return "E  buy %s for $%s" % [pr.name, Game.hud._commas(pr.price)]
+		return "%s: for sale at Cubeburg Realty, $%s (R on the map, M)" % [pr.name, Game.hud._commas(pr.price)]
 	return ""
 
 
 func interact() -> bool:
-	var i := _at_door()
-	if i < 0:
-		i = here()
-	if i < 0 or owners.has(i) or Net.my_team == "cop":
-		return false
+	var d := dealer_near()
+	if d and Net.my_team == "cop":
+		d.busted()
+		Game.add_money(DEALER_BUST, "Busted a drug dealer")
+		Game.say("The dealer's off the street. They'll be back somewhere else before long.")
+		return true
+	return false
+
+
+## Buy property i (at the realtor's). Returns true if it is ours now.
+func buy_property(i: int) -> bool:
 	var pr: Dictionary = Game.city.properties[i]
+	if mine(i):
+		Game.say("%s is already yours" % pr.name)
+		return false
+	if owners.has(i):
+		Game.say("%s belongs to %s" % [pr.name, owner_names.get(i, "someone")])
+		Sfx.play_ui("click")
+		return false
+	if Net.my_team == "cop":
+		Game.say("Sorry officer, our hideouts are for ... private buyers.")
+		Sfx.play_ui("click")
+		return false
 	if Game.money < pr.price:
 		Game.say("%s costs $%s. You don't have that kind of money yet." % [pr.name, Game.hud._commas(pr.price)])
 		Sfx.play_ui("click")
-		return true
+		return false
 	Game.money -= pr.price
 	Sfx.play_ui("cash")
 	set_owner_of(i, me(), Net.my_name if Net.active else "you")
 	if Net.active:
 		Net.estate_owner(i)
 	Game.hud.big_text(pr.name.to_upper(), 2.5)
-	Game.say("%s is yours. Walk in: press 1 to 4 for the stash. The police lose track of you in here." % pr.name)
+	Game.say("%s is yours: here are the keys. It's on your map (M). Inside, 1 to 4 opens the stash, and the police lose track of you." % pr.name)
 	return true
 
 
 ## Menu text for the panel on the left (empty: no menu here).
 func panel() -> String:
+	if in_realty():
+		return _realty_menu()
+	if in_plane_shop():
+		return _plane_menu()
 	if in_hangar():
 		return _hangar_menu()
+	if dealer_near() and Net.my_team != "cop":
+		return _drug_menu(-1)
 	var i := here()
 	if i >= 0 and mine(i):
 		return _drug_menu(i)
@@ -189,8 +246,23 @@ func panel() -> String:
 
 ## Number key k (0-based) pressed. Returns true if a menu here used it.
 func key(k: int) -> bool:
+	if in_realty():
+		if k < Game.city.properties.size():
+			buy_property(k)
+		return true
+	if in_plane_shop():
+		if k < PLANES.size():
+			buy_plane(k)
+		return true
 	if in_hangar():
 		_hangar_key(k)
+		return true
+	var d := dealer_near()
+	if d and Net.my_team != "cop":
+		if k < DRUGS.size():
+			take(k, STREET_PRICE)
+			if Game.story and Game.story.police_see(d.global_position):
+				Game.story.seen("Drug deal", d.global_position)
 		return true
 	var i := here()
 	if i >= 0 and mine(i):
@@ -198,6 +270,92 @@ func key(k: int) -> bool:
 			take(k)
 		return true
 	return false
+
+
+# ---------------------------------------------------------------- the realtor and the plane shop
+
+func _realty_menu() -> String:
+	var lines: Array = ["CUBEBURG REALTY", "homes, hideouts, no questions asked", ""]
+	var props: Array = Game.city.properties
+	for i in props.size():
+		var pr: Dictionary = props[i]
+		var status := "$%s" % Game.hud._commas(pr.price)
+		if mine(i):
+			status = "yours"
+		elif owners.has(i):
+			status = "sold to %s" % owner_names.get(i, "someone")
+		lines.append("%d  %s   %s\n     %s" % [i + 1, pr.name, status, Game.city.place_name(pr.door)])
+	lines.append("")
+	lines.append("Keep it when you're busted. Inside: a stash,")
+	lines.append("and the police lose track of you fast.")
+	lines.append("Your cash: $%s" % Game.hud._commas(Game.money))
+	return "\n".join(lines)
+
+
+func _plane_menu() -> String:
+	var lines: Array = ["CUBEBURG AVIATION", ""]
+	for k in PLANES.size():
+		var pl: Array = PLANES[k]
+		lines.append("%d  %s   $%s%s" % [k + 1, pl[0], Game.hud._commas(pl[2]), "   (faster)" if pl[3] > 1.0 else ("   (gentle)" if pl[3] < 1.0 else "")])
+	lines.append("")
+	if hangar and bay.size() < BAY_SIZE:
+		lines.append("Delivered to your bay in the private hangar")
+		lines.append("(%d/%d planes there now)" % [bay.size(), BAY_SIZE])
+	else:
+		lines.append("Delivered to the apron behind the shop.")
+		lines.append("Rent a hangar bay to keep planes safe.")
+	lines.append("Your cash: $%s" % Game.hud._commas(Game.money))
+	return "\n".join(lines)
+
+
+## Buy a plane of type k at Cubeburg Aviation.
+func buy_plane(k: int) -> Node3D:
+	var pl: Array = PLANES[k]
+	var to_bay := hangar and bay.size() < BAY_SIZE
+	var spot := Vector3.INF
+	if not to_bay:
+		for sp in Game.city.plane_shop_spots:
+			var free := true
+			for v in get_tree().get_nodes_in_group("vehicle"):
+				if not v.wrecked and v.global_position.distance_to(sp) < 8.0:
+					free = false
+			if free:
+				spot = sp
+				break
+		if spot == Vector3.INF:
+			Game.say("Both stands on the apron are taken. Move a plane away first.")
+			Sfx.play_ui("click")
+			return null
+	if Game.money < pl[2]:
+		Game.say("The %s costs $%s" % [pl[0], Game.hud._commas(pl[2])])
+		Sfx.play_ui("click")
+		return null
+	Game.money -= pl[2]
+	Sfx.play_ui("cash")
+	Game.hud.big_text(pl[0].to_upper(), 2.0)
+	if to_bay:
+		bay.append(k)
+		Game.say("Your new %s is waiting in your hangar bay, next door. Roll it out there." % pl[0])
+		return null
+	var v := _spawn_plane(k, spot, -PI / 2)
+	Game.say("Your new %s is on the apron behind the shop. F to get in; the runway is just east." % pl[0])
+	return v
+
+
+func _spawn_plane(t: int, at: Vector3, yaw: float) -> Node3D:
+	var pl: Array = PLANES[t]
+	var v := Airplane.new()
+	v.scheme = pl[1]
+	v.model_name = pl[0]
+	v.boost = pl[3]
+	v.position = at
+	v.rotation.y = yaw
+	Game.world.add_child(v)
+	v.set_meta("owner", me())
+	v.set_meta("keep", true)
+	if Net.active:
+		Net.claim(v)
+	return v
 
 
 # ---------------------------------------------------------------- owners (shared online)
@@ -221,7 +379,7 @@ func free_owner(peer: int) -> void:
 			owners.erase(i)
 			owner_names.erase(i)
 			var pr: Dictionary = Game.city.properties[i]
-			pr.sign.text = "FOR SALE\n$%s" % Game.hud._commas(pr.price)
+			pr.sign.text = "FOR SALE\nCubeburg Realty"
 			pr.sign.modulate = Color(0.55, 1.0, 0.55)
 
 
@@ -235,11 +393,13 @@ func owned_by_me() -> Array:
 
 # ---------------------------------------------------------------- drugs
 
+## The stash in property i, or a street dealer's prices (i = -1).
 func _drug_menu(i: int) -> String:
-	var lines: Array = [Game.city.properties[i].name.to_upper(), "the stash", ""]
+	var mult := 1.0 if i >= 0 else STREET_PRICE
+	var lines: Array = [Game.city.properties[i].name.to_upper() if i >= 0 else "DRUG DEALER", "the stash" if i >= 0 else "street prices, and the police might be watching", ""]
 	for k in DRUGS.size():
 		var d: Array = DRUGS[k]
-		lines.append("%d  %s   $%d\n     %s" % [k + 1, d[1], d[2], d[3]])
+		lines.append("%d  %s   $%d\n     %s" % [k + 1, d[1], int(d[2] * mult), d[3]])
 	lines.append("")
 	var recent := _recent_doses()
 	if recent >= 2:
@@ -256,13 +416,14 @@ func _recent_doses() -> int:
 	return n
 
 
-func take(k: int) -> void:
+func take(k: int, mult := 1.0) -> void:
 	var d: Array = DRUGS[k]
-	if Game.money < d[2]:
-		Game.say("Not enough cash for %s ($%d)" % [d[1], d[2]])
+	var price := int(d[2] * mult)
+	if Game.money < price:
+		Game.say("Not enough cash for %s ($%d)" % [d[1], price])
 		Sfx.play_ui("click")
 		return
-	Game.money -= d[2]
+	Game.money -= price
 	doses.append(Game.now())
 	while doses.size() > 8:
 		doses.pop_front()
@@ -423,17 +584,7 @@ func roll_out() -> Node3D:
 			return null
 	var t: int = bay.pop_front()
 	var pl: Array = PLANES[t]
-	var v := Airplane.new()
-	v.scheme = pl[1]
-	v.model_name = pl[0]
-	v.boost = pl[3]
-	v.position = _spot()
-	v.rotation.y = PI / 2   # nose to the door, towards the runway
-	Game.world.add_child(v)
-	v.set_meta("owner", me())
-	v.set_meta("keep", true)
-	if Net.active:
-		Net.claim(v)
+	var v := _spawn_plane(t, _spot(), PI / 2)   # nose to the door, towards the runway
 	Sfx.play_ui("cash", -12.0)
 	Game.say("Your %s is out. F to get in; taxi out to the runway." % pl[0])
 	return v

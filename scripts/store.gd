@@ -5,7 +5,8 @@ extends Area3D
 ## Look away for too long and they duck behind the counter.
 ## The node sits at the centre of the room's floor; the door is on its -Z side.
 ## A gun shop (guns = true) can't be held up: its clerk sells guns, ammo and
-## gear instead (see story.gd).
+## gear instead (see story.gd). Nor can the realtor (realty = true), who
+## sells the three hideouts (see estate.gd).
 
 const NPC = preload("res://scripts/npc.gd")
 const Pickup = preload("res://scripts/pickup.gd")
@@ -16,6 +17,7 @@ const BUNDLES := 4
 var store_name := "Shop"
 var payout := Vector2i(300, 800)
 var guns := false
+var realty := false
 var w := 6.0
 var d := 6.0
 var cooldown := 0.0
@@ -68,6 +70,9 @@ func _interior() -> void:
 		var goods := [Color(0.9, 0.2, 0.2), Color(0.2, 0.5, 0.9), Color(0.95, 0.8, 0.2), Color(0.3, 0.75, 0.35), Color(0.9, 0.5, 0.1)]
 		if guns:
 			goods = [Color(0.12, 0.12, 0.13), Color(0.3, 0.32, 0.35), Color(0.45, 0.3, 0.16), Color(0.33, 0.37, 0.22), Color(0.2, 0.2, 0.22)]
+		elif realty:
+			# Folders and little model houses
+			goods = [Color(0.95, 0.95, 0.9), Color(0.75, 0.42, 0.3), Color(0.55, 0.75, 0.55), Color(0.9, 0.85, 0.6), Color(0.6, 0.7, 0.85)]
 		for side in [-1.0, 1.0]:
 			var x: float = side * (w / 2 - 0.35)
 			_solid(Vector3(0.6, 2.0, shelf_len), Vector3(x, 1.0, sz), Color(0.4, 0.4, 0.43))
@@ -126,7 +131,7 @@ func _clerk_ok() -> bool:
 
 ## Text for the on-screen prompt while the player is inside.
 func hint() -> String:
-	if state == "holdup" or Net.my_team == "cop" or guns:
+	if state == "holdup" or Net.my_team == "cop" or guns or realty:
 		return ""
 	if not _clerk_ok():
 		return ""
@@ -139,7 +144,7 @@ func hint() -> String:
 
 func _aimed_at_clerk() -> bool:
 	var p := Game.player
-	if not player_in or p.dead or p.vehicle or not p.aiming or not _clerk_ok() or Net.my_team == "cop" or guns:
+	if not player_in or p.dead or p.vehicle or not p.aiming or not _clerk_ok() or Net.my_team == "cop" or guns or realty:
 		return false
 	if Weapons.is_melee(p.weapon()):
 		return false

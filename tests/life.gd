@@ -22,7 +22,10 @@ func _ready() -> void:
 	await _soldiers(p)
 	await _fence()
 	await _property(p)
+	await _dealer(p)
+	await _plane_shop(p)
 	await _hangar(p)
+	await _maps(p)
 	print("[life] DONE")
 	get_tree().quit()
 
@@ -176,9 +179,23 @@ func _property(p) -> void:
 	Game.cam_rig.pitch = -0.1
 	await _wait(0.3)
 	print("[life] at the %s door: '%s'" % [pr.name, p.hint()])
-	await _shot("45_property_door")
 	Game.story.interact()
-	print("[life] bought it: mine=%s money=%d sign='%s'" % [es.mine(0), Game.money, pr.sign.text.replace("\n", " ")])
+	print("[life] E at the door: mine=%s (bought at the realtor's now)" % es.mine(0))
+	# Cubeburg Realty
+	var shop = null
+	for s in get_tree().get_nodes_in_group("store"):
+		if s.realty:
+			shop = s
+	p.global_position = shop.global_position + Vector3(0, 0.2, -1.0)
+	Game.cam_rig.yaw = PI
+	await _wait(0.4)
+	print("[life] in %s: in_realty=%s hint='%s'" % [shop.store_name, es.in_realty(), p.hint()])
+	print("[life] realtor menu: %s" % Game.story.panel().replace("\n", " | "))
+	await _shot("45_realty")
+	Game.story.menu_key(2)
+	print("[life] 3 (the Villa, $45,000) with $%d: mine=%s" % [Game.money, es.mine(2)])
+	Game.story.menu_key(0)
+	print("[life] 1 (the Shack): mine=%s money=%d sign='%s'" % [es.mine(0), Game.money, pr.sign.text.replace("\n", " ")])
 	p.global_position = pr.door + Vector3(0, 0.2, 4.0)
 	Game.cam_rig.yaw = PI
 	await _wait(0.3)
@@ -204,11 +221,110 @@ func _property(p) -> void:
 	print("[life] 4 doses in a row: dead=%s" % p.dead)
 	await _wait(4.6)
 	print("[life] woke up: near clinic=%s effects=%d" % [p.global_position.distance_to(Game.city.corner_pos(Game.city.CLINIC)) < 6.0, es.effects.size()])
-	for i in [1, 2]:
-		p.global_position = Game.city.properties[i].door + Vector3(0, 0.2, -6.0)
-		Game.cam_rig.yaw = 0.0
-		await _wait(0.5)
-		await _shot("47_property_%d" % i)
+	# Pictures of all three, outside and in
+	for i in 3:
+		var pi: Dictionary = Game.city.properties[i]
+		var r: Rect2 = pi.rect
+		p.global_position = Vector3(r.get_center().x, 0.2, r.get_center().y)
+		await _wait(0.4)
+		await _look("47_property_%d_out" % i, pi.door + Vector3(7.0, 6.0, -12.0), Vector3(r.get_center().x, 1.5, r.get_center().y))
+		await _look("47_property_%d_in_a" % i, Vector3(r.position.x + 0.6, 2.6 if i < 1 else 3.4, r.position.y + 0.6), Vector3(r.end.x - 2.0, 0.6, r.end.y - 2.0))
+		await _look("47_property_%d_in_b" % i, Vector3(r.end.x - 0.6, 2.6 if i < 1 else 3.4, r.end.y - 0.6), Vector3(r.position.x + 2.0, 0.6, r.position.y + 2.0))
+	Game.clear_heat()
+
+
+## A street dealer: street prices, and a cop might be watching.
+func _dealer(p) -> void:
+	var es = Game.story.estate
+	var d = null
+	for n in get_tree().get_nodes_in_group("dealer"):
+		d = n
+		break
+	print("[life] %d street dealers" % get_tree().get_nodes_in_group("dealer").size())
+	p.global_position = d.global_position + Vector3(0, 0.2, 1.8)
+	Game.cam_rig.yaw = 0.0
+	Game.cam_rig.pitch = -0.15
+	Game.money = 1000
+	await _wait(0.5)
+	print("[life] next to a dealer: '%s' menu: %s" % [p.hint(), Game.story.panel().get_slice("\n", 0)])
+	await _shot("51_dealer")
+	es.doses.clear()
+	Game.story.menu_key(1)
+	print("[life] bought Rush on the street: money 1000 -> %d (street price), rush=%s" % [Game.money, es.has("rush")])
+	es.sober_up()
+	es.doses.clear()
+
+
+## Cubeburg Aviation: planes go on the apron behind the shop (no hangar yet).
+func _plane_shop(p) -> void:
+	var es = Game.story.estate
+	var r: Rect2 = Game.city.PLANE_SHOP
+	Game.money = 100000
+	p.global_position = Vector3(r.get_center().x, 0.2, r.position.y - 14.0)
+	Game.cam_rig.yaw = PI
+	Game.cam_rig.pitch = -0.08
+	await _wait(0.5)
+	await _shot("52_plane_shop")
+	p.global_position = Vector3(r.get_center().x, 0.2, r.position.y + 3.0)
+	await _wait(0.4)
+	print("[life] in the plane shop: '%s' menu: %s" % [p.hint(), Game.story.panel().replace("\n", " | ")])
+	await _look("52_plane_shop_in", Vector3(r.position.x + 1.0, 3.5, r.position.y + 1.0), Vector3(r.end.x - 4.0, 1.0, r.end.y - 2.0))
+	var n0 := _planes_near(r)
+	Game.story.menu_key(0)
+	Game.story.menu_key(2)
+	Game.story.menu_key(1)
+	await _wait(0.5)
+	print("[life] bought a Trainer and a Sport, then a Tourer: money=%d, planes on the apron %d -> %d" % [Game.money, n0, _planes_near(r)])
+	var mine = null
+	for v in get_tree().get_nodes_in_group("vehicle"):
+		if v.has_method("is_plane") and v.get_meta("owner", -1) == es.me() and v.global_position.z > r.end.y:
+			mine = v
+	print("[life] my %s on the apron: owner=%s, facing the runway=%s" % [mine.kind_name(), mine.get_meta("owner", -1), (-mine.global_transform.basis.z).x > 0.9])
+	await _look("53_apron", Vector3(r.position.x - 6.0, 9.0, r.end.y + 2.0), Vector3(r.get_center().x + 2.0, 0.0, r.end.y + 16.0))
+
+
+func _planes_near(r: Rect2) -> int:
+	var n := 0
+	for v in get_tree().get_nodes_in_group("vehicle"):
+		if v.has_method("is_plane") and absf(v.global_position.x - r.get_center().x) < 20.0 and v.global_position.z > r.end.y and v.global_position.z < r.end.y + 35.0:
+			n += 1
+	return n
+
+
+## The minimap's icons, the big map (M) and every key (F1).
+func _maps(p) -> void:
+	p.global_position = Game.city.corner_pos(Vector2i(10, 12)) + Vector3.UP * 0.2
+	Game.cam_rig.yaw = 0.0
+	await _wait(0.6)
+	await _shot("54_minimap")
+	Game.hud.toggle_map()
+	await _wait(0.5)
+	print("[life] M: big map shown=%s" % Game.hud.map_panel.visible)
+	await _shot("55_big_map")
+	Game.hud.toggle_keys()
+	await _wait(0.3)
+	print("[life] F1: keys shown=%s, map hidden=%s" % [Game.hud.keys_panel.visible, not Game.hud.map_panel.visible])
+	await _shot("56_keys")
+	Game.hud.toggle_keys()
+
+
+## A picture from a free camera at 'from' looking at 'at'.
+func _look(name: String, from: Vector3, at: Vector3) -> void:
+	if not shots:
+		return
+	var c := Camera3D.new()
+	c.fov = 75.0
+	c.cull_mask &= ~(1 << 10)
+	add_child(c)
+	c.global_position = from
+	c.look_at(at)
+	c.current = true
+	Game.player.visible = false
+	await _wait(0.3)
+	await _shot(name)
+	Game.player.visible = true
+	Game.cam_rig.cam.current = true
+	c.queue_free()
 
 
 func _hangar(p) -> void:
@@ -227,6 +343,15 @@ func _hangar(p) -> void:
 	Game.story.menu_key(1)
 	Game.story.menu_key(2)
 	print("[life] rented a bay and bought 2 planes: bay=%s money=%d" % [es.bay, Game.money])
+	# Now the plane shop delivers to the bay
+	var ps: Rect2 = Game.city.PLANE_SHOP
+	p.global_position = Vector3(ps.get_center().x, 0.2, ps.position.y + 3.0)
+	await _wait(0.3)
+	Game.money = 100000
+	Game.story.menu_key(0)
+	print("[life] bought a Trainer with a bay: bay=%s money=%d" % [es.bay, Game.money])
+	p.global_position = Vector3(r.end.x - 4.0, 0.2, r.position.y + 5.0)
+	await _wait(0.3)
 	Game.story.menu_key(3)
 	await _wait(0.5)
 	var plane: Node3D = null

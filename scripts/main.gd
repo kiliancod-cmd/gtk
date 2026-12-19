@@ -92,6 +92,8 @@ func _ready() -> void:
 		counts[s[2]] += 1
 	for s in city.soldier_posts:
 		_spawn_soldier(s)
+	for s in city.dealer_posts:
+		_spawn_dealer(s)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	Game.say("Welcome to Cubeburg")
 	if Net.team_switched:
@@ -290,6 +292,14 @@ func _spawn_plane(spot: Array, scheme := -1) -> Node3D:
 	return p
 
 
+func _spawn_dealer(post: Array) -> void:
+	var n := NPC.new()
+	n.role = "dealer"
+	n.home_yaw = post[1]
+	n.position = post[0]
+	add_child(n)
+
+
 func _spawn_soldier(post: Array) -> void:
 	var n := NPC.new()
 	n.role = "soldier"
@@ -327,7 +337,7 @@ func _maintain() -> void:
 	var pp := _focus()
 	var peds := 0
 	for n in get_tree().get_nodes_in_group("npc"):
-		if n.role == "clerk" or n.role == "suspect" or n.role == "soldier":
+		if n.role == "clerk" or n.role == "suspect" or n.role == "soldier" or n.role == "dealer":
 			continue
 		var d: float = n.global_position.distance_to(pp)
 		if d > 150.0 and not (n.is_cop and n.state == "chase"):
@@ -381,6 +391,19 @@ func _maintain() -> void:
 					manned = true
 			if not manned:
 				_spawn_soldier(s)
+	# ... and a dealer back on each corner, once nobody is looking
+	for s in city.dealer_posts:
+		if pp.distance_to(s[0]) < 100.0:
+			continue
+		var there := false
+		for n in get_tree().get_nodes_in_group("dealer"):
+			if not n.dead and n.home.distance_to(s[0]) < 1.0:
+				there = true
+		if not there:
+			for n in get_tree().get_nodes_in_group("dealer"):
+				if n.dead and n.home.distance_to(s[0]) < 1.0:
+					n.queue_free()
+			_spawn_dealer(s)
 	# ... and the jets and tanks at the air base
 	for s in city.military_spots:
 		var spot: Vector3 = s[0]

@@ -1,10 +1,13 @@
 extends CanvasLayer
 ## On-screen display: money, wanted stars, health and armour, weapon,
 ## prompts, messages, robbery progress, the police radio, the menus on the
-## left (gun shop, your stash, the hangar, the interrogation room), the
-## lock-picking game, minimap and the controls card.
+## left (gun shop, realtor, plane shop, your stash, a dealer, the hangar, the
+## interrogation room), the lock-picking game, the minimap with landmark
+## icons, the big map (M), the short controls card (H) and every key (F1).
 
-const HELP := """CONTROLS  (H to hide)
+const MapIcons = preload("res://scripts/map_icons.gd")
+
+const HELP := """CONTROLS  (H to hide)     F1  every key     M  map
 WASD  move / drive        Shift  sprint
 Mouse  look / aim          Space  jump / handbrake
 Left click  shoot / punch   Right click  aim
@@ -14,8 +17,8 @@ Shops: walk in, aim a gun at the clerk, keep aiming
 Houses: hold E at the front door to break in
 Parked cars are locked: F when the pin is in the green
 Cubeburg Arms: 1-5 buy guns, ammo, armour, lock pick
-Dealer / airfield: E buys, F steals
-Your property: 1-4 the stash.  Hangar: 1-5
+Car dealer: E buys, F steals.  Realtor, plane shop: 1-3
+Your hideout or a street dealer: 1-4.  Hangar: 1-5
 X  hands up (give yourself up)
 Cops: hold E to cuff a robber who gave up,
         F puts them in the car, drive to BOOKING,
@@ -28,6 +31,35 @@ Jet:  like the plane; full power = afterburner
         Left click cannon, right click missiles
 Tank:  WASD drive, mouse aims the gun, click fires
 Esc  free the mouse"""
+
+## Every key, for the F1 screen: two columns of [heading, [key, what]...].
+const KEYS := [
+	[
+		["ON FOOT", [["W A S D", "move"], ["Shift", "sprint"], ["Space", "jump"], ["Mouse", "look and aim"],
+			["Left click", "shoot / punch (hold for the AR-15)"], ["Right click", "aim"], ["1 to 5, wheel", "switch weapons"],
+			["F", "get in / out of a car, plane, jet or tank"]]],
+		["CARS", [["W / S", "gas / brake, hold S to reverse"], ["A / D", "steer"], ["Space", "handbrake"], ["F", "get out"]]],
+		["PLANES AND JETS", [["Shift / Ctrl", "more / less power"], ["S / W", "nose up / nose down"], ["A / D", "bank left / right"],
+			["Q / E", "rudder"], ["Arrow up / down", "nose down / up too"], ["Mouse", "look around"],
+			["Left click", "rockets (jet: cannon)"], ["Right click", "jet: missiles"], ["F", "bail out (jet: eject)"]]],
+		["TANK", [["W A S D", "drive and turn"], ["Mouse", "aim the gun"], ["Left click", "fire"]]],
+	],
+	[
+		["CONVICTS", [["E", "rob the person in front of you (gun out)"], ["Aim at a clerk", "hold up a shop"],
+			["Hold E at a door", "break into a house"], ["F at a parked car", "pick the lock (F in the green)"],
+			["X", "hands up, give yourself up"], ["Space", "hold out when questioned"]]],
+		["COPS", [["Hold E", "handcuff someone who gave up"], ["F by a car", "put them in the back"],
+			["E at the booking bay", "go and question them"], ["1 to 4", "in the interrogation room"],
+			["E at a dealer", "bust a drug dealer"]]],
+		["SHOPS AND PLACES", [["1 to 5", "Cubeburg Arms: guns, ammo, armour, lock pick"], ["E / F", "car dealer: buy / steal"],
+			["1 to 3", "Cubeburg Realty: buy a hideout"], ["1 to 3", "Cubeburg Aviation: buy a plane"],
+			["1 to 4", "your hideout or a street dealer: drugs"], ["1 to 5", "private hangar"]]],
+		["SCREEN", [["M", "big map"], ["F1", "this list"], ["H", "short controls card"], ["Esc", "free the mouse"],
+			["Enter", "host: start the game (waiting room)"]]],
+	],
+]
+const MAP_CENTER := Vector2(235.0, 355.0)   # what the big map covers (x, z) ...
+const MAP_SIZE := 890.0                     # ... and how many metres across
 
 var money_l: Label
 var stars_l: Label
@@ -57,6 +89,12 @@ var pick_box: Control
 var pick_zone: ColorRect
 var pick_pin: ColorRect
 var pick_l: Label
+var keys_panel: PanelContainer
+var map_panel: Control
+var map_cam_full: Camera3D
+var map_view_full: SubViewport
+var map_tex: TextureRect
+var _map_redraw := 0.0
 
 
 func _ready() -> void:
@@ -217,6 +255,8 @@ func _ready() -> void:
 	prog_box.visible = false
 
 	_minimap(root)
+	_big_map(root)
+	_keys_screen(root)
 	get_tree().create_timer(25.0).timeout.connect(help_l.hide)
 	Game.message.connect(_on_message)
 
@@ -274,10 +314,157 @@ func _minimap(root: Control) -> void:
 	menv.ambient_light_energy = 1.0
 	map_cam.environment = menv
 	sv.add_child(map_cam)
+	var icons := MapIcons.new()
+	icons.mini_size = map_cam.size
+	frame.add_child(icons)
 	var arrow := _label(frame, 26, Color(1, 0.3, 0.2))
 	arrow.text = "▲"
 	arrow.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	arrow.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+
+
+## The big map (M): the whole world seen from high above, north up, with
+## every landmark, the players and a legend.
+func _big_map(root: Control) -> void:
+	map_panel = Control.new()
+	map_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	map_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	map_panel.visible = false
+	root.add_child(map_panel)
+	var dim := ColorRect.new()
+	dim.color = Color(0.03, 0.04, 0.06, 0.88)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	map_panel.add_child(dim)
+	var sv := SubViewport.new()
+	sv.size = Vector2i(1024, 1024)
+	sv.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	sv.positional_shadow_atlas_size = 0
+	map_view_full = sv
+	map_panel.add_child(sv)
+	map_cam_full = Camera3D.new()
+	map_cam_full.projection = Camera3D.PROJECTION_ORTHOGONAL
+	map_cam_full.size = MAP_SIZE
+	map_cam_full.near = 1.0
+	map_cam_full.far = 700.0
+	map_cam_full.environment = map_cam.environment
+	map_cam_full.transform = Transform3D(Basis(Vector3.RIGHT, -PI / 2), Vector3(MAP_CENTER.x, 400.0, MAP_CENTER.y))
+	sv.add_child(map_cam_full)
+	map_tex = TextureRect.new()
+	map_tex.texture = sv.get_texture()
+	map_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	map_tex.stretch_mode = TextureRect.STRETCH_SCALE
+	map_tex.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	map_panel.add_child(map_tex)
+	var icons := MapIcons.new()
+	icons.full = true
+	icons.world_center = MAP_CENTER
+	icons.world_size = MAP_SIZE
+	icons.set_anchors_preset(Control.PRESET_FULL_RECT)
+	map_tex.add_child(icons)
+	var title := _label(map_panel, 30, Color.WHITE)
+	title.text = "CUBEBURG          M  close"
+	title.position = Vector2(40, 24)
+	# Legend
+	var lines: Array = []
+	for k in MapIcons.KINDS:
+		lines.append(k)
+	var legend := Control.new()
+	legend.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_place(legend, Vector2(-330, 90), Vector2(300, 560))
+	legend.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	map_panel.add_child(legend)
+	legend.draw.connect(func():
+		var font := ThemeDB.fallback_font
+		var y := 0.0
+		for k in lines:
+			var spec: Array = MapIcons.KINDS[k]
+			if k == "shop":
+				legend.draw_circle(Vector2(12, y + 12), 4.5, Color(0, 0, 0))
+				legend.draw_circle(Vector2(12, y + 12), 3.2, spec[0])
+				legend.draw_string(font, Vector2(32, y + 18), spec[2], HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(1, 1, 1))
+				y += 30.0
+				continue
+			legend.draw_circle(Vector2(12, y + 12), 11.0, Color(0, 0, 0))
+			legend.draw_circle(Vector2(12, y + 12), 9.5, spec[0])
+			var s: String = spec[1]
+			legend.draw_string(font, Vector2(12 - font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x * 0.5, y + 17), s, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.05, 0.05, 0.08))
+			legend.draw_string(font, Vector2(32, y + 18), spec[2], HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(1, 1, 1))
+			y += 30.0
+		legend.draw_rect(Rect2(Vector2(9, y + 9), Vector2(6, 6)), MapIcons.HOUSE)
+		legend.draw_string(font, Vector2(32, y + 18), "House you can break into", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(1, 1, 1))
+		y += 30.0
+		legend.draw_colored_polygon(PackedVector2Array([Vector2(12, y + 2), Vector2(20, y + 20), Vector2(12, y + 15), Vector2(4, y + 20)]), Color(1, 0.25, 0.2))
+		legend.draw_string(font, Vector2(32, y + 18), "You", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(1, 1, 1)))
+
+
+## F1: every key in the game.
+func _keys_screen(root: Control) -> void:
+	keys_panel = PanelContainer.new()
+	keys_panel.set_anchors_preset(Control.PRESET_CENTER)
+	keys_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var ks := StyleBoxFlat.new()
+	ks.bg_color = Color(0.04, 0.05, 0.09, 0.93)
+	ks.set_content_margin_all(26)
+	ks.set_corner_radius_all(10)
+	ks.border_color = Color(1, 1, 1, 0.25)
+	ks.set_border_width_all(2)
+	keys_panel.add_theme_stylebox_override("panel", ks)
+	keys_panel.visible = false
+	root.add_child(keys_panel)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	keys_panel.add_child(vb)
+	var head := _label(vb, 30, Color(1, 0.9, 0.5))
+	head.text = "ALL KEYS          F1  close"
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 48)
+	vb.add_child(cols)
+	for col in KEYS:
+		var grid := GridContainer.new()
+		grid.columns = 2
+		grid.add_theme_constant_override("h_separation", 18)
+		grid.add_theme_constant_override("v_separation", 2)
+		cols.add_child(grid)
+		for sec in col:
+			var h := _label(grid, 17, Color(1, 0.75, 0.4))
+			h.text = sec[0]
+			var gap := _label(grid, 17, Color.WHITE)
+			gap.text = " "
+			for kv in sec[1]:
+				var k := _label(grid, 15, Color(0.7, 0.85, 1.0))
+				k.text = kv[0]
+				var v := _label(grid, 15, Color.WHITE)
+				v.text = kv[1]
+			var sp := _label(grid, 8, Color.WHITE)
+			sp.text = " "
+			var sp2 := _label(grid, 8, Color.WHITE)
+			sp2.text = " "
+	keys_panel.resized.connect(func():
+		keys_panel.position = (get_viewport().get_visible_rect().size - keys_panel.size) * 0.5)
+
+
+func toggle_map() -> void:
+	map_panel.visible = not map_panel.visible
+	if map_panel.visible:
+		keys_panel.visible = false
+		_map_redraw = 0.0
+		_layout_map()
+
+
+func toggle_keys() -> void:
+	keys_panel.visible = not keys_panel.visible
+	if keys_panel.visible:
+		map_panel.visible = false
+		keys_panel.reset_size()
+		keys_panel.position = (get_viewport().get_visible_rect().size - keys_panel.size) * 0.5
+
+
+func _layout_map() -> void:
+	var vs := get_viewport().get_visible_rect().size
+	var side := minf(vs.y - 110.0, vs.x - 420.0)
+	map_tex.position = Vector2(maxf(40.0, (vs.x - 380.0 - side) * 0.5), 80.0)
+	map_tex.size = Vector2(side, side)
 
 
 func _process(delta: float) -> void:
@@ -338,6 +525,16 @@ func _process(delta: float) -> void:
 	prompt_l.text = p.hint()
 	if Input.is_action_just_pressed("help"):
 		help_l.visible = not help_l.visible
+	if Input.is_action_just_pressed("map"):
+		toggle_map()
+	if Input.is_action_just_pressed("keys"):
+		toggle_keys()
+	if map_panel.visible:
+		# The picture itself only needs drawing now and then (buildings fall down)
+		_map_redraw -= delta
+		if _map_redraw <= 0.0:
+			_map_redraw = 4.0
+			map_view_full.render_target_update_mode = SubViewport.UPDATE_ONCE
 	hurt.color.a = move_toward(hurt.color.a, 0.0, delta * 1.2)
 	_online_t -= delta
 	if _online_t <= 0.0:

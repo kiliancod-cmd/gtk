@@ -30,6 +30,7 @@ var reloading := 0.0
 var weapons: Array = []
 var hands_up := false
 var cuffed := false
+var _burst := 0               # shots in the current burst (automatic guns)
 var cuffed_by := 0            # peer id of the cop who cuffed us
 var seat: Node3D = null       # the car we ride in the back of, in cuffs
 var _police_hit_t := -100.0   # when the AI police last hurt us
@@ -188,6 +189,8 @@ func _physics_process(delta: float) -> void:
 		return
 	var w := weapon()
 	var want_shot: bool = Input.is_action_pressed("shoot") if w.auto else Input.is_action_just_pressed("shoot")
+	if not Input.is_action_pressed("shoot"):
+		_burst = 0
 	if want_shot and cooldown <= 0.0 and reloading <= 0.0 and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		_shoot(w)
 	if Input.is_action_just_pressed("interact"):
@@ -241,6 +244,12 @@ func _shoot(w: Dictionary) -> void:
 		return
 	w.ammo -= 1
 	cooldown = w.rate
+	var spread: float = w.spread
+	if w.auto:
+		# Holding the trigger down: the muzzle climbs and the shots spread out
+		_burst += 1
+		spread *= 1.0 + minf(_burst, 12) * 0.25
+		Game.cam_rig.pitch = clampf(Game.cam_rig.pitch + 0.004, -1.35, 0.7)
 	if w.clip > 0:
 		w.loaded -= 1
 		if w.loaded <= 0:
@@ -262,7 +271,7 @@ func _shoot(w: Dictionary) -> void:
 	else:
 		# One ray per pellet (shotguns fire a spread of them); only the first carries the sound online
 		for k in w.pellets:
-			var pd: Vector3 = (d + Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * w.spread).normalized()
+			var pd: Vector3 = (d + Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * spread).normalized()
 			var h := Game.ray(muzzle, muzzle + pd * w.range, [get_rid()])
 			var end: Vector3 = h.position if h else muzzle + pd * w.range
 			if k % 2 == 0:

@@ -233,13 +233,17 @@ func _cop() -> void:
 	Input.action_release("interact")
 	print("[story] cuffed: state=%s custody=%d incidents=%d hint='%s'" % [s.state, st.custody.size(), st.incidents.size(), p.hint()])
 	await _shot("36_cuffed")
-	# Walk to a car: they follow
+	# Walk to a car on an open crossing: they follow
+	p.global_position = Game.city.intersection(Vector2i(5, 5)) + Vector3(0, 0.2, 0)
+	await _wait(1.5)
 	var car = Net.vehicles.get("start3")
 	if car == null:
 		for v in get_tree().get_nodes_in_group("police_car"):
 			car = v
 			break
 	car.global_position = p.global_position + Vector3(4, 0.3, 0)
+	car.rotation = Vector3(0, 0, 0)
+	car.velocity = Vector3.ZERO
 	await _wait(1.0)
 	p.global_position = car.global_position + car.global_transform.basis.x * 2.4 + Vector3.UP * 0.1
 	await _wait(1.5)
@@ -248,6 +252,12 @@ func _cop() -> void:
 	print("[story] F: suspect state=%s, I'm in the car=%s" % [s.state, p.vehicle != null])
 	p._try_enter()
 	print("[story] F again: in the car=%s" % [p.vehicle == car])
+	# Drive off with the suspect in the back: they must arrive in one piece
+	var start: Vector3 = car.global_position
+	Input.action_press("forward")
+	await _wait(4.0)
+	Input.action_release("forward")
+	print("[story] drove %.0f m, now %d km/h: suspect alive=%s state=%s health=%.0f, blue beam up=%s" % [car.global_position.distance_to(start), int(car.speed * 3.6), is_instance_valid(s) and not s.dead, s.state, s.health, st._book_beam != null])
 	# Drive to the booking bay
 	var r: Rect2 = Game.city.booking
 	var m0: int = Game.money
@@ -282,6 +292,26 @@ func _cop() -> void:
 	st.interact()
 	await _wait(0.3)
 	print("[story] back at the station: %s" % (p.global_position.distance_to(Game.city.station_door) < 5.0))
+	# A drug dealer on his corner: bust him
+	var dealer = null
+	for n in get_tree().get_nodes_in_group("dealer"):
+		dealer = n
+		break
+	p.global_position = dealer.global_position + Vector3(0, 0.2, 1.8)
+	await _wait(0.3)
+	print("[story] next to a dealer: '%s'" % p.hint())
+	m0 = Game.money
+	st.interact()
+	await _wait(3.0)
+	print("[story] busted the dealer: money %d -> %d, dealer gone=%s" % [m0, Game.money, not is_instance_valid(dealer)])
+	# The AR-15 fires as long as you hold the trigger
+	p._select(2)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	var a0: int = p.weapon().ammo
+	Input.action_press("shoot")
+	await _wait(1.0)
+	Input.action_release("shoot")
+	print("[story] %s held down for 1 s: %d shots (mouse captured=%s)" % [p.weapon().name, a0 - p.weapon().ammo, Input.mouse_mode == Input.MOUSE_MODE_CAPTURED])
 
 
 ## Pick a car's lock the way a player would: F each time the pin is in the green.

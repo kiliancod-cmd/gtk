@@ -64,9 +64,11 @@ func _ready() -> void:
 			# Steal parked car 1 and drive it a bit, then get out
 			# Buy the Downtown Loft first: everyone should see it's B's
 			Game.money = 20000
-			p.global_position = Game.city.properties[1].door + Vector3(0, 0.2, -1.6)
+			for s in get_tree().get_nodes_in_group("store"):
+				if s.realty:
+					p.global_position = s.global_position + Vector3(0, 0.2, -1.0)
 			await _wait(0.3)
-			Game.story.interact()
+			Game.story.menu_key(1)
 			print("[net %s] bought the loft: mine=%s" % [me, Game.story.estate.mine(1)])
 			var car = Net.vehicles["park1"]
 			p.global_position = car.global_position + Vector3(0, 0.3, 2.5)

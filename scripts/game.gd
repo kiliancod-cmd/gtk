@@ -43,6 +43,7 @@ func _setup_input() -> void:
 		"pitch_up": [KEY_UP], "pitch_down": [KEY_DOWN],
 		"throttle_up": [KEY_SHIFT], "throttle_down": [KEY_CTRL],
 		"yaw_left": [KEY_Q], "yaw_right": [KEY_E], "help": [KEY_H],
+		"map": [KEY_M], "keys": [KEY_F1],
 	}
 	for a in keys:
 		if not InputMap.has_action(a):
