@@ -539,7 +539,7 @@ func _sound(delta: float) -> void:
 ## the current rpm and faded into each other. More throttle: louder and harsher.
 func _engine_mix(r: float, load: float, shifting: bool) -> void:
 	var near := driver == "player"
-	var base := (-1.0 if near else -9.0) + (2.0 if sports else 0.0)
+	var base := (-3.0 if near else -11.0) + (2.0 if sports else 0.0)
 	var w := clampf((r - _lo_base * 1.25) / (_hi_base * 0.85 - _lo_base * 1.25), 0.0, 1.0)
 	var loud := 0.45 + 0.55 * load
 	if shifting:

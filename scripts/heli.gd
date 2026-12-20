@@ -212,7 +212,7 @@ func _animate(delta: float) -> void:
 	beacon.visible = on and fmod(light_t + 0.5, 0.9) < 0.15
 	engine.stream_paused = prop_rpm < 50.0
 	engine.pitch_scale = clampf(prop_rpm / 2400.0, 0.3, 1.2)
-	engine.volume_db = -14.0 + clampf(prop_rpm / 2400.0, 0.0, 1.0) * 12.0 + (2.0 if driver == "player" else 0.0)
+	engine.volume_db = -16.0 + clampf(prop_rpm / 2400.0, 0.0, 1.0) * 12.0 + (2.0 if driver == "player" else 0.0)
 	if spot:
 		spot.visible = driver == "police" and Game.darkness > 0.4
 

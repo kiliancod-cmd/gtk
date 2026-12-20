@@ -141,6 +141,8 @@ What is shared: every player (dressed for their team, with a name tag and a mark
 - **Day and night:** a day lasts 24 minutes (an hour a minute; the clock is above the minimap). The sun crosses the sky, evenings turn orange, and nights are dark blue with moonlight. At night the street lamps come on around you and your car's headlights light the road ahead. Online, everybody has the host's time.
 - **Rain:** every few minutes it rains for a while: rain streaks around you (they stop at roofs and awnings), the sound of it, grey skies and haze. Wet roads hold the tyres less well: at the same speed a car turns about a third less before it slides. Online, everybody has the same weather.
 
+- **The screen:** money and wanted stars top right (cops see ON DUTY), with messages under them as small cards: a green edge for money coming in, orange for money going out, red for the radio, and the same message twice in a row counts up (×2) instead of stacking. Bottom left, your status card: your side (and rank, for cops), the city safety meter, the bounty on you when you're wanted online, health (with its number), armour, and the gun in your hands or the car you're driving (speed, gear, rpm). Over the minimap: the street corner you're at and the time. Prompts at the bottom show the keys as little gold key caps ("F  get in"). Menus (shops, the garage, your hideout ...) open on the left with their keys marked the same way. Big moments (BUSTED, STASH STOLEN, ON DUTY) come up across the middle on a dark band: red for bad news, blue for police business, gold for the rest. Getting hurt turns the edges of the screen red.
+- **Start menu:** your name, then pick Convicts or Cops (each with a line on what that means), then Play solo, Host online, or Join a friend by address.
 - **Item bar:** along the bottom of the screen, one slot per gun you carry (a picture of the gun, its number key and the rounds left; the one in your hands is lit up), then your gear: body armour (with how much is left), the lock pick, and a cop's handcuffs.
 - **Game menu (Esc):** resume, settings, the key list, back to the main menu (online, that leaves the game) or quit. Alone, the game pauses behind it. Settings: volume, mouse sensitivity, field of view, invert mouse up/down, full screen, shadows (turn them off for more speed) and a frames-per-second counter. They are remembered.
 - **Driving:** cars steer a little more sharply and answer the wheel a bit faster than the traffic does. Thirteen parked cars wait at the curbs around town (eight everyday cars, five sports cars), the same ones for every player online.
@@ -193,6 +195,7 @@ scripts/tank.gd       tank
 scripts/heli.gd       the police helicopter (flown by a cop, or by the AI police)
 scripts/camera_rig.gd third-person / chase camera
 scripts/hud.gd        HUD, minimap, big map (M), every key (F1), messages
+scripts/ui_style.gd   the look shared by the HUD and the menus: colours, panels, buttons, key caps
 scripts/map_icons.gd  landmark icons on the minimap and the big map
 scripts/item_bar.gd   the item bar along the bottom: your guns (pictures of the real models), armour, lock pick, handcuffs
 scripts/pause_menu.gd the Esc game menu and its settings
@@ -202,6 +205,7 @@ scripts/net.gd        online play: hosting, joining, keeping players in sync
 scripts/remote_player.gd  other players as seen on your screen
 scripts/menu.gd       start menu (menu.tscn is the first scene)
 tests/smoke.tscn      automated test that plays through the main features
+tests/ui_test.tscn    screenshots of every screen: start menu, the HUD on foot and driving, messages, a menu, lock picking, the pause menu and settings, all keys, the map, a cop with a radio call, night (add  -- shots )
 tests/round12.tscn    police ranks, the quartermaster and its vehicles, the helicopter, rewards, city safety, the bank vault, the cash van, the dealers' stash, roadblocks and spike strips, day and night, rain, the hideout garage (add  -- shots  for screenshots,  only=heists / manhunt / night / garage  for one part)
 tests/round11.tscn    tanks and blasts knocking lamp posts over, moving cars can't be hijacked, locked hideout doors, parked cars, Rusty's Auto, the siren, "real player" radio calls, the item bar, the Esc menu and its settings
 tests/story.tscn      a convict's career (add  -- cop  for a cop's shift: radio call, arrest, the drive to the station, booking, interrogation, busting a dealer, the AR-15)

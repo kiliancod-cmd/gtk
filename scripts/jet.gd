@@ -271,9 +271,9 @@ func _animate(delta: float) -> void:
 	beacon.visible = on and fmod(light_t + 0.5, 1.0) < 0.12
 	engine.stream_paused = prop_rpm < 5.0
 	engine.pitch_scale = clampf(0.45 + prop_rpm / 100.0 * 0.65, 0.3, 1.3)
-	engine.volume_db = -10.0 + p * 9.0 + (2.0 if driver == "player" else -3.0)
+	engine.volume_db = -12.0 + p * 9.0 + (2.0 if driver == "player" else -3.0)
 	burner.stream_paused = not afterburner
-	burner.volume_db = 0.0 if driver == "player" else -4.0
+	burner.volume_db = -2.0 if driver == "player" else -6.0
 
 
 func net_wreck() -> void:

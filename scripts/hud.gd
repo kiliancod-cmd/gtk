@@ -4,38 +4,25 @@ extends CanvasLayer
 ## left (gun shop, realtor, plane shop, your stash, a dealer, the hangar, the
 ## interrogation room), the lock-picking game, the minimap with landmark
 ## icons, the big map (M), the short controls card (H) and every key (F1).
+##
+## Layout: money and wanted stars top right with the messages under them;
+## your status card bottom left (team, health, armour, gun or vehicle, city
+## safety); the minimap bottom right with where you are and the time above
+## it; prompts bottom centre over the item bar, with key caps for the keys.
 
 const MapIcons = preload("res://scripts/map_icons.gd")
 const ItemBar = preload("res://scripts/item_bar.gd")
 const PauseMenu = preload("res://scripts/pause_menu.gd")
+const UI = preload("res://scripts/ui_style.gd")
 
-const HELP := """CONTROLS  (H to hide)     F1  every key     M  map
-WASD  move / drive        Shift  sprint
-Mouse  look / aim          Space  jump / handbrake
-Left click  shoot / punch   Right click  aim
-1-5 / wheel  switch weapons (1-5 also run the menus)
-E  rob a person (stand in front of them)
-Shops: walk in, aim a gun at the clerk, keep aiming
-Houses: hold E at the front door to break in
-Parked cars are locked: F when the pin is in the green
-Cubeburg Arms: 1-5 buy guns, ammo, armour, lock pick
-Car dealer: E buys, F steals.  Realtor, plane shop: 1-3
-Your hideout or a street dealer: 1-4.  Hangar: 1-5
-X  hands up (give yourself up)
-Cops: hold E to cuff a robber who gave up,
-        F puts them in the car, drive to BOOKING,
-        E there to interrogate them (1-4)
-F  get in / out of cars, planes, jets and tanks
-Plane:  Shift more power, Ctrl less power
-        W nose down, S nose up, A/D turn, Q/E rudder
-        Mouse looks around. Fast on the runway? Hold S
-Jet:  like the plane; full power = afterburner
-        Left click cannon, right click missiles
-Tank:  WASD drive, mouse aims the gun, click fires
-Helicopter:  Shift / Ctrl up / down, WASD fly, Q/E slide
-Stolen car? Sell it at Rusty's Auto (S on the map): E
-Cops in a police car: Q  siren and lights
-Esc  game menu (settings, main menu)"""
+## The short controls card (H) shown at the start.
+const HELP_KEYS := [
+	["W A S D", "move / drive"], ["Mouse", "look and aim"], ["Left click", "shoot   (right click: aim)"],
+	["Shift / Space", "sprint / jump"], ["1 to 5", "switch weapons, pick from menus"],
+	["F", "get in or out of a car"], ["E", "use, rob, sit down"], ["X", "hands up"],
+	["M", "map of the city"], ["F1", "every key in the game"], ["Esc", "settings, main menu"], ["H", "hide this card"],
+]
+const FEED_MAX := 5
 
 ## Every key, for the F1 screen: two columns of [heading, [key, what]...].
 const KEYS := [
@@ -72,30 +59,51 @@ const MAP_CENTER := Vector2(235.0, 355.0)   # what the big map covers (x, z) ...
 const MAP_SIZE := 890.0                     # ... and how many metres across
 
 var money_l: Label
-var stars_l: Label
+var stars_r: RichTextLabel
+var duty_pill: PanelContainer
+var duty_l: Label
+var card: PanelContainer      # the status card, bottom left
+var team_pill: PanelContainer
 var team_l: Label
-var safety_l: Label           # city safety, and the bounty on a wanted convict
-var clock_l: Label            # time of day and the weather, over the minimap
+var safety_l: Label           # city safety
+var safety_bar: ProgressBar
+var bounty_l: Label           # the bounty on a wanted convict
 var health_bar: ProgressBar
+var health_n: Label
+var armour_bar: ProgressBar
 var weapon_l: Label
-var prompt_l: Label
+var detail_l: Label
+var where_box: PanelContainer # where you are and the time, over the minimap
+var place_l: Label
+var clock_l: Label
+var north: PanelContainer
+var map_frame: PanelContainer
+var prompt_box: PanelContainer
+var prompt_r: RichTextLabel
+var _prompt := "~"
 var big_l: Label
+var big_band: TextureRect
 var feed: VBoxContainer
-var help_l: Label
-var cross: Label
-var prog_box: VBoxContainer
+var help_l: PanelContainer
+var cross: Control
+var prog_box: PanelContainer
 var prog_bar: ProgressBar
 var prog_l: Label
-var hurt: ColorRect
+var hurt: TextureRect
 var map_cam: Camera3D
 var map_view: SubViewport
 var _map_frame := 0
 var shown_money := 0.0
+var online_box: PanelContainer
 var online_l: Label
 var _online_t := 0.0
-var armour_bar: ProgressBar
-var radio_l: Label
-var shop_l: Label
+var _place_t := 0.0
+var radio_box: PanelContainer
+var radio_r: RichTextLabel
+var _radio := "~"
+var shop_l: PanelContainer
+var shop_r: RichTextLabel
+var _shop := "~"
 var flash_r: ColorRect
 var pick_box: Control
 var pick_zone: ColorRect
@@ -111,6 +119,20 @@ var item_bar: Control
 var pause_menu: CanvasLayer
 var fps_l: Label
 var alert_l: Label
+var _big_tw: Tween
+
+
+## A small cross with a dot, drawn (sharper than a "+" in a font).
+class Crosshair extends Control:
+	func _draw() -> void:
+		var c := size * 0.5
+		var dirs := [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]
+		for d in dirs:
+			draw_line(c + d * 5.0, c + d * 13.0, Color(0, 0, 0, 0.55), 4.0)
+		for d in dirs:
+			draw_line(c + d * 5.5, c + d * 12.5, Color(1, 1, 1, 0.95), 2.0)
+		draw_circle(c, 2.4, Color(0, 0, 0, 0.55))
+		draw_circle(c, 1.4, Color(1, 1, 1, 0.95))
 
 
 func _ready() -> void:
@@ -119,66 +141,26 @@ func _ready() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 
-	hurt = ColorRect.new()
-	hurt.color = Color(0.8, 0, 0, 0)
+	# Getting hurt: the edges of the screen go red
+	hurt = TextureRect.new()
+	var g := Gradient.new()
+	g.set_color(0, Color(0.75, 0, 0, 0))
+	g.set_color(1, Color(0.75, 0, 0, 0.9))
+	g.add_point(0.55, Color(0.75, 0, 0, 0.0))
+	var gt := GradientTexture2D.new()
+	gt.gradient = g
+	gt.fill = GradientTexture2D.FILL_RADIAL
+	gt.fill_from = Vector2(0.5, 0.5)
+	gt.fill_to = Vector2(1.05, 1.05)
+	gt.width = 256
+	gt.height = 256
+	hurt.texture = gt
+	hurt.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	hurt.stretch_mode = TextureRect.STRETCH_SCALE
 	hurt.set_anchors_preset(Control.PRESET_FULL_RECT)
 	hurt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hurt.modulate.a = 0.0
 	root.add_child(hurt)
-
-	money_l = _label(root, 40, Color(0.45, 0.95, 0.5))
-	money_l.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_place(money_l, Vector2(-360, 20), Vector2(330, 50))
-	money_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-
-	stars_l = _label(root, 40, Color(1, 0.85, 0.2))
-	stars_l.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_place(stars_l, Vector2(-360, 70), Vector2(330, 50))
-	stars_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-
-	team_l = _label(root, 22, Color.WHITE)
-	team_l.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	_place(team_l, Vector2(30, -150), Vector2(500, 32))
-
-	safety_l = _label(root, 18, Color(0.85, 0.88, 0.92))
-	safety_l.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	_place(safety_l, Vector2(30, -182), Vector2(560, 28))
-
-	health_bar = ProgressBar.new()
-	health_bar.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	_place(health_bar, Vector2(30, -70), Vector2(300, 22))
-	health_bar.show_percentage = false
-	var fill := StyleBoxFlat.new()
-	fill.bg_color = Color(0.85, 0.2, 0.25)
-	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(0, 0, 0, 0.55)
-	health_bar.add_theme_stylebox_override("fill", fill)
-	health_bar.add_theme_stylebox_override("background", bg)
-	root.add_child(health_bar)
-
-	armour_bar = ProgressBar.new()
-	armour_bar.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	_place(armour_bar, Vector2(30, -44), Vector2(300, 10))
-	armour_bar.show_percentage = false
-	var afill := StyleBoxFlat.new()
-	afill.bg_color = Color(0.35, 0.6, 1.0)
-	armour_bar.add_theme_stylebox_override("fill", afill)
-	armour_bar.add_theme_stylebox_override("background", bg)
-	root.add_child(armour_bar)
-
-	radio_l = _label(root, 22, Color(1.0, 0.62, 0.55))
-	radio_l.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_place(radio_l, Vector2(-450, 44), Vector2(900, 30))
-	radio_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-
-	shop_l = _label(root, 22, Color(1, 0.92, 0.8))
-	shop_l.set_anchors_preset(Control.PRESET_CENTER_LEFT)
-	_place(shop_l, Vector2(30, -150), Vector2(440, 300))
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.08, 0.05, 0.04, 0.8)
-	sb.set_content_margin_all(16)
-	sb.set_corner_radius_all(8)
-	shop_l.add_theme_stylebox_override("normal", sb)
-	shop_l.visible = false
 
 	flash_r = ColorRect.new()
 	flash_r.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -186,16 +168,177 @@ func _ready() -> void:
 	flash_r.color = Color(1, 1, 1, 0)
 	root.add_child(flash_r)
 
+	# ---- top right: money, wanted stars (cops: on duty), messages
+	money_l = _label(root, 40, UI.MONEY, true)
+	money_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_pin(money_l, Control.PRESET_TOP_RIGHT, Vector2(-30, 14), Control.GROW_DIRECTION_BEGIN)
+
+	stars_r = UI.rich(34)
+	stars_r.autowrap_mode = TextServer.AUTOWRAP_OFF
+	stars_r.add_theme_constant_override("outline_size", 6)
+	stars_r.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.75))
+	stars_r.custom_minimum_size = Vector2(260, 0)
+	root.add_child(stars_r)
+	_pin(stars_r, Control.PRESET_TOP_RIGHT, Vector2(-30, 66), Control.GROW_DIRECTION_BEGIN)
+
+	duty_pill = _pill(root, UI.COP, "ON DUTY", 17)
+	duty_l = duty_pill.get_child(0)
+	_pin(duty_pill, Control.PRESET_TOP_RIGHT, Vector2(-30, 72), Control.GROW_DIRECTION_BEGIN)
+
+	feed = VBoxContainer.new()
+	feed.add_theme_constant_override("separation", 6)
+	feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	feed.custom_minimum_size.x = 420
+	root.add_child(feed)
+	_pin(feed, Control.PRESET_TOP_RIGHT, Vector2(-30, 122), Control.GROW_DIRECTION_BEGIN)
+
+	# ---- top centre: who's online, the police radio, alerts
+	online_box = PanelContainer.new()
+	online_box.add_theme_stylebox_override("panel", UI.box(Color(0.05, 0.06, 0.09, 0.62), 12, 14.0))
+	online_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	online_l = _label(online_box, 15, UI.DIM)
+	root.add_child(online_box)
+	_pin(online_box, Control.PRESET_CENTER_TOP, Vector2(0, 8), Control.GROW_DIRECTION_BOTH)
+	online_box.visible = false
+
+	radio_box = PanelContainer.new()
+	radio_box.add_theme_stylebox_override("panel", UI.box(Color(0.12, 0.03, 0.03, 0.8), 8, 12.0, Color(UI.RADIO, 0.6), 1))
+	radio_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	radio_r = UI.rich(19)
+	radio_r.autowrap_mode = TextServer.AUTOWRAP_OFF
+	radio_box.add_child(radio_r)
+	root.add_child(radio_box)
+	_pin(radio_box, Control.PRESET_CENTER_TOP, Vector2(0, 46), Control.GROW_DIRECTION_BOTH)
+	radio_box.visible = false
+
+	# Cops: a real player committing a crime gets a banner, not just a line
+	alert_l = _label(root, 28, Color(0.93, 0.75, 1.0), true)
+	alert_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	alert_l.add_theme_stylebox_override("normal", UI.box(Color(0.2, 0.05, 0.3, 0.85), 10, 22.0, Color(0.8, 0.45, 1.0), 2))
+	_pin(alert_l, Control.PRESET_CENTER_TOP, Vector2(0, 96), Control.GROW_DIRECTION_BOTH)
+	alert_l.modulate.a = 0.0
+
+	# ---- the menu on the left (shops, garage, hideout, interrogation ...)
+	shop_l = PanelContainer.new()
+	shop_l.add_theme_stylebox_override("panel", UI.box(Color(0.05, 0.06, 0.09, 0.88), 10, 20.0, Color(UI.GOLD, 0.35), 1))
+	shop_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shop_r = UI.rich(19)
+	shop_r.custom_minimum_size.x = 430
+	shop_l.add_child(shop_r)
+	root.add_child(shop_l)
+	_pin(shop_l, Control.PRESET_CENTER_LEFT, Vector2(24, 0), Control.GROW_DIRECTION_END, Control.GROW_DIRECTION_BOTH)
+	shop_l.visible = false
+
+	# ---- bottom left: the status card
+	card = PanelContainer.new()
+	card.add_theme_stylebox_override("panel", UI.panel(14.0, 10))
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.custom_minimum_size.x = 340
+	root.add_child(card)
+	_pin(card, Control.PRESET_BOTTOM_LEFT, Vector2(24, -24), Control.GROW_DIRECTION_END, Control.GROW_DIRECTION_BEGIN)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 7)
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_child(col)
+	var row1 := HBoxContainer.new()
+	row1.add_theme_constant_override("separation", 10)
+	col.add_child(row1)
+	team_pill = _pill(row1, UI.ROBBER, "CONVICT", 14)
+	team_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	team_l = team_pill.get_child(0)
+	var fill := Control.new()
+	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row1.add_child(fill)
+	safety_l = _label(row1, 14, UI.DIM)
+	safety_l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	safety_bar = ProgressBar.new()
+	safety_bar.custom_minimum_size = Vector2(64, 6)
+	safety_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	safety_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UI.style_bar(safety_bar, UI.MONEY, 2)
+	row1.add_child(safety_bar)
+	bounty_l = _label(col, 16, UI.ROBBER, true)
+	bounty_l.visible = false
+	var hrow := HBoxContainer.new()
+	hrow.add_theme_constant_override("separation", 10)
+	col.add_child(hrow)
+	health_bar = ProgressBar.new()
+	health_bar.custom_minimum_size = Vector2(0, 14)
+	health_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	health_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	health_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UI.style_bar(health_bar, Color(0.9, 0.26, 0.3), 4)
+	hrow.add_child(health_bar)
+	health_n = _label(hrow, 15, UI.TEXT, true)
+	health_n.custom_minimum_size.x = 34
+	health_n.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	armour_bar = ProgressBar.new()
+	armour_bar.custom_minimum_size = Vector2(0, 6)
+	armour_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UI.style_bar(armour_bar, Color(0.38, 0.62, 1.0), 3)
+	col.add_child(armour_bar)
+	var wrow := HBoxContainer.new()
+	wrow.add_theme_constant_override("separation", 10)
+	col.add_child(wrow)
+	weapon_l = _label(wrow, 21, UI.TEXT, true)
+	detail_l = _label(wrow, 17, UI.DIM)
+	detail_l.size_flags_vertical = Control.SIZE_SHRINK_END
+
+	# ---- centre: crosshair, big text, lock picking, progress
+	cross = Crosshair.new()
+	cross.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cross.set_anchors_preset(Control.PRESET_CENTER)
+	_place(cross, Vector2(-16, -16), Vector2(32, 32))
+	root.add_child(cross)
+
+	big_band = TextureRect.new()
+	var bg := Gradient.new()
+	bg.set_color(0, Color(0, 0, 0, 0))
+	bg.set_color(1, Color(0, 0, 0, 0))
+	bg.add_point(0.3, Color(0, 0, 0, 0.55))
+	bg.add_point(0.7, Color(0, 0, 0, 0.55))
+	var bt := GradientTexture2D.new()
+	bt.gradient = bg
+	bt.width = 256
+	bt.height = 4
+	big_band.texture = bt
+	big_band.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	big_band.stretch_mode = TextureRect.STRETCH_SCALE
+	big_band.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	big_band.anchor_left = 0.0
+	big_band.anchor_right = 1.0
+	big_band.anchor_top = 0.5
+	big_band.anchor_bottom = 0.5
+	big_band.offset_top = -150
+	big_band.offset_bottom = -30
+	big_band.modulate.a = 0.0
+	root.add_child(big_band)
+	big_l = _label(root, 76, UI.ROBBER, true)
+	big_l.set_anchors_preset(Control.PRESET_CENTER)
+	_place(big_l, Vector2(-700, -150), Vector2(1400, 120))
+	big_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	big_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	big_l.add_theme_constant_override("outline_size", 10)
+	big_l.pivot_offset = Vector2(700, 60)
+	big_l.modulate.a = 0.0
+
 	# Lock picking: a bar with a green zone and a pin sweeping across it
 	pick_box = Control.new()
 	pick_box.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_place(pick_box, Vector2(-220, -250), Vector2(440, 70))
+	_place(pick_box, Vector2(-220, -280), Vector2(440, 70))
 	pick_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(pick_box)
+	var pback := Panel.new()
+	pback.add_theme_stylebox_override("panel", UI.panel(0.0, 10))
+	pback.position = Vector2(-18, -10)
+	pback.size = Vector2(476, 90)
+	pback.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pick_box.add_child(pback)
 	var back := ColorRect.new()
-	back.color = Color(0.1, 0.1, 0.12, 0.85)
-	back.position = Vector2(0, 36)
-	back.size = Vector2(440, 26)
+	back.color = Color(0.0, 0.0, 0.0, 0.6)
+	back.position = Vector2(0, 38)
+	back.size = Vector2(440, 22)
 	pick_box.add_child(back)
 	pick_zone = ColorRect.new()
 	pick_zone.color = Color(0.3, 0.85, 0.35)
@@ -203,78 +346,43 @@ func _ready() -> void:
 	pick_zone.size = Vector2(40, 22)
 	pick_box.add_child(pick_zone)
 	pick_pin = ColorRect.new()
-	pick_pin.color = Color(1, 0.95, 0.6)
+	pick_pin.color = UI.GOLD
 	pick_pin.position = Vector2(0, 32)
 	pick_pin.size = Vector2(5, 34)
 	pick_box.add_child(pick_pin)
-	pick_l = _label(pick_box, 22, Color.WHITE)
-	pick_l.position = Vector2(0, 0)
+	pick_l = _label(pick_box, 19, Color.WHITE)
+	pick_l.position = Vector2(0, 2)
 	pick_l.size = Vector2(440, 30)
 	pick_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pick_box.visible = false
 
-	weapon_l = _label(root, 24, Color.WHITE)
-	weapon_l.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	_place(weapon_l, Vector2(30, -112), Vector2(500, 36))
-
-	prompt_l = _label(root, 26, Color(1, 1, 0.85))
-	prompt_l.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_place(prompt_l, Vector2(-520, -180), Vector2(1040, 80))
-	prompt_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	prompt_l.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	prompt_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART   # long prompts wrap upwards
-
-	online_l = _label(root, 20, Color(0.85, 0.95, 1.0))
-	online_l.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_place(online_l, Vector2(-450, 14), Vector2(900, 30))
-	online_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	online_l.visible = false
-
-	big_l = _label(root, 84, Color(0.95, 0.25, 0.2))
-	big_l.set_anchors_preset(Control.PRESET_CENTER)
-	_place(big_l, Vector2(-500, -120), Vector2(1000, 120))
-	big_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	big_l.modulate.a = 0.0
-
-	cross = _label(root, 30, Color(1, 1, 1, 0.85))
-	cross.text = "+"
-	cross.set_anchors_preset(Control.PRESET_CENTER)
-	_place(cross, Vector2(-20, -22), Vector2(40, 40))
-	cross.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-
-	feed = VBoxContainer.new()
-	feed.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_place(feed, Vector2(-460, 130), Vector2(430, 300))
-	feed.alignment = BoxContainer.ALIGNMENT_BEGIN
-	feed.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(feed)
-
-	help_l = _label(root, 18, Color.WHITE)
-	help_l.text = HELP
-	help_l.position = Vector2(24, 20)
-	var hb := StyleBoxFlat.new()
-	hb.bg_color = Color(0.05, 0.06, 0.1, 0.7)
-	hb.set_content_margin_all(14)
-	hb.set_corner_radius_all(8)
-	help_l.add_theme_stylebox_override("normal", hb)
-
-	prog_box = VBoxContainer.new()
-	prog_box.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_place(prog_box, Vector2(-220, -230), Vector2(440, 70))
+	prog_box = PanelContainer.new()
+	prog_box.add_theme_stylebox_override("panel", UI.panel(16.0, 10))
+	prog_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(prog_box)
-	prog_l = _label(prog_box, 22, Color.WHITE)
+	_pin(prog_box, Control.PRESET_CENTER_BOTTOM, Vector2(0, -190), Control.GROW_DIRECTION_BOTH, Control.GROW_DIRECTION_BEGIN)
+	var pcol := VBoxContainer.new()
+	pcol.add_theme_constant_override("separation", 8)
+	prog_box.add_child(pcol)
+	prog_l = _label(pcol, 19, UI.TEXT)
 	prog_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	prog_bar = ProgressBar.new()
-	prog_bar.custom_minimum_size = Vector2(440, 18)
-	prog_bar.show_percentage = false
+	prog_bar.custom_minimum_size = Vector2(420, 12)
 	prog_bar.max_value = 1.0
-	var pf := StyleBoxFlat.new()
-	pf.bg_color = Color(0.4, 0.9, 0.45)
-	prog_bar.add_theme_stylebox_override("fill", pf)
-	prog_bar.add_theme_stylebox_override("background", bg)
-	prog_box.add_child(prog_bar)
+	UI.style_bar(prog_bar, UI.MONEY, 4)
+	pcol.add_child(prog_bar)
 	prog_box.visible = false
+
+	# ---- bottom centre: what you can do here, over the item bar
+	prompt_box = PanelContainer.new()
+	prompt_box.add_theme_stylebox_override("panel", UI.box(Color(0.05, 0.06, 0.09, 0.72), 10, 16.0))
+	prompt_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	prompt_r = UI.rich(20)
+	prompt_r.autowrap_mode = TextServer.AUTOWRAP_OFF
+	prompt_box.add_child(prompt_r)
+	root.add_child(prompt_box)
+	_pin(prompt_box, Control.PRESET_CENTER_BOTTOM, Vector2(0, -112), Control.GROW_DIRECTION_BOTH, Control.GROW_DIRECTION_BEGIN)
+	prompt_box.visible = false
 
 	# The item bar: what you carry, along the bottom
 	item_bar = ItemBar.new()
@@ -282,21 +390,22 @@ func _ready() -> void:
 	_place(item_bar, Vector2(0, -92), Vector2(0, 0))
 	root.add_child(item_bar)
 
-	# Cops: a real player committing a crime gets a banner, not just a line
-	alert_l = _label(root, 30, Color(0.9, 0.65, 1.0))
-	alert_l.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_place(alert_l, Vector2(-450, 80), Vector2(900, 80))
-	alert_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var ab := StyleBoxFlat.new()
-	ab.bg_color = Color(0.2, 0.05, 0.3, 0.78)
-	ab.set_corner_radius_all(8)
-	ab.set_content_margin_all(8)
-	ab.border_color = Color(0.8, 0.45, 1.0)
-	ab.set_border_width_all(2)
-	alert_l.add_theme_stylebox_override("normal", ab)
-	alert_l.modulate.a = 0.0
+	# ---- the controls card (H), top left
+	help_l = PanelContainer.new()
+	help_l.add_theme_stylebox_override("panel", UI.panel(18.0, 10))
+	help_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	help_l.position = Vector2(24, 20)
+	root.add_child(help_l)
+	var hr := UI.rich(17)
+	hr.autowrap_mode = TextServer.AUTOWRAP_OFF
+	hr.custom_minimum_size.x = 380
+	var ht := "[font_size=20][b][color=%s]CONTROLS[/color][/b][/font_size]\n[table=2]" % UI.hexc(UI.GOLD)
+	for kv in HELP_KEYS:
+		ht += "[cell]%s[/cell][cell][color=%s]   %s[/color][/cell]" % [UI.keycap(kv[0]), UI.hexc(UI.TEXT), kv[1]]
+	hr.text = ht + "[/table]"
+	help_l.add_child(hr)
 
-	fps_l = _label(root, 18, Color(0.8, 1.0, 0.8))
+	fps_l = _label(root, 16, Color(0.8, 1.0, 0.8))
 	fps_l.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	_place(fps_l, Vector2(8, 2), Vector2(120, 24))
 	fps_l.visible = false
@@ -318,36 +427,68 @@ func _place(c: Control, pos: Vector2, size: Vector2) -> void:
 	c.offset_bottom = pos.y + size.y
 
 
-func _label(parent: Node, size: int, c: Color) -> Label:
+## Anchor a control that sizes itself: at the corner or edge in preset, with
+## its edge at pos, growing away from that edge.
+func _pin(c: Control, preset: int, pos: Vector2, grow_h: int, grow_v := Control.GROW_DIRECTION_END) -> void:
+	c.set_anchors_preset(preset)
+	c.offset_left = pos.x
+	c.offset_right = pos.x
+	c.offset_top = pos.y
+	c.offset_bottom = pos.y
+	c.grow_horizontal = grow_h
+	c.grow_vertical = grow_v
+
+
+func _label(parent: Node, size: int, c: Color, strong := false) -> Label:
 	var l := Label.new()
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", c)
-	l.add_theme_color_override("font_outline_color", Color(0, 0, 0))
-	l.add_theme_constant_override("outline_size", maxi(4, size / 6))
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	l.add_theme_constant_override("outline_size", maxi(3, size / 7))
+	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.35))
+	l.add_theme_constant_override("shadow_offset_x", 0)
+	l.add_theme_constant_override("shadow_offset_y", 2)
+	if strong:
+		l.add_theme_font_override("font", UI.bold())
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(l)
 	return l
 
 
+## A coloured pill with a word on it (the team, on duty ...).
+func _pill(parent: Node, c: Color, text: String, size: int) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel", UI.box(c, 5, 9.0))
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_font_override("font", UI.bold())
+	l.add_theme_color_override("font_color", UI.INK)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_child(l)
+	parent.add_child(p)
+	return p
+
+
 func _minimap(root: Control) -> void:
-	clock_l = _label(root, 18, Color(0.92, 0.92, 0.95))
-	clock_l.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	clock_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_place(clock_l, Vector2(-300, -302), Vector2(270, 28))
-	var frame := PanelContainer.new()
-	frame.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_place(frame, Vector2(-270, -270), Vector2(240, 240))
+	map_frame = PanelContainer.new()
+	map_frame.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_place(map_frame, Vector2(-270, -270), Vector2(240, 240))
 	var fs := StyleBoxFlat.new()
 	fs.bg_color = Color(0, 0, 0, 0.6)
 	fs.set_border_width_all(3)
-	fs.border_color = Color(0.95, 0.95, 0.95, 0.8)
+	fs.border_color = Color(0.05, 0.06, 0.09, 0.92)
+	fs.set_corner_radius_all(4)
+	fs.shadow_color = Color(0, 0, 0, 0.35)
+	fs.shadow_size = 10
 	fs.set_content_margin_all(3)
-	frame.add_theme_stylebox_override("panel", fs)
-	root.add_child(frame)
+	map_frame.add_theme_stylebox_override("panel", fs)
+	root.add_child(map_frame)
 	var svc := SubViewportContainer.new()
 	svc.stretch = true
 	svc.custom_minimum_size = Vector2(234, 234)
-	frame.add_child(svc)
+	map_frame.add_child(svc)
 	var sv := SubViewport.new()
 	sv.size = Vector2i(234, 234)
 	# The minimap is a second camera: draw it every third frame, without
@@ -370,12 +511,33 @@ func _minimap(root: Control) -> void:
 	sv.add_child(map_cam)
 	var icons := MapIcons.new()
 	icons.mini_size = map_cam.size
-	frame.add_child(icons)
-	var arrow := _label(frame, 26, Color(1, 0.3, 0.2))
+	map_frame.add_child(icons)
+	var arrow := _label(map_frame, 26, Color(1, 0.3, 0.2))
 	arrow.text = "▲"
 	arrow.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	arrow.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-
+	# N on the rim, turning with the map
+	north = PanelContainer.new()
+	north.add_theme_stylebox_override("panel", UI.box(Color(0.05, 0.06, 0.09, 0.92), 11, 6.0, Color(1, 1, 1, 0.5), 1))
+	north.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var nl := _label(north, 13, Color.WHITE, true)
+	nl.text = "N"
+	nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	north.custom_minimum_size = Vector2(22, 22)
+	root.add_child(north)
+	# Where you are and the time, over the minimap
+	where_box = PanelContainer.new()
+	where_box.add_theme_stylebox_override("panel", UI.box(Color(0.05, 0.06, 0.09, 0.78), 8, 12.0))
+	where_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var wcol := VBoxContainer.new()
+	wcol.add_theme_constant_override("separation", 0)
+	where_box.add_child(wcol)
+	place_l = _label(wcol, 16, UI.TEXT, true)
+	place_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	clock_l = _label(wcol, 15, UI.DIM)
+	clock_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	root.add_child(where_box)
+	_pin(where_box, Control.PRESET_BOTTOM_RIGHT, Vector2(-30, -282), Control.GROW_DIRECTION_BEGIN, Control.GROW_DIRECTION_BEGIN)
 
 ## The big map (M): the whole world seen from high above, north up, with
 ## every landmark, the players and a legend.
@@ -452,48 +614,78 @@ func _big_map(root: Control) -> void:
 		legend.draw_string(font, Vector2(32, y + 18), "You", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(1, 1, 1)))
 
 
+
 ## F1: every key in the game.
 func _keys_screen(root: Control) -> void:
 	keys_panel = PanelContainer.new()
 	keys_panel.set_anchors_preset(Control.PRESET_CENTER)
 	keys_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var ks := StyleBoxFlat.new()
-	ks.bg_color = Color(0.04, 0.05, 0.09, 0.93)
-	ks.set_content_margin_all(26)
-	ks.set_corner_radius_all(10)
-	ks.border_color = Color(1, 1, 1, 0.25)
-	ks.set_border_width_all(2)
-	keys_panel.add_theme_stylebox_override("panel", ks)
+	keys_panel.add_theme_stylebox_override("panel", UI.box(Color(0.04, 0.05, 0.08, 0.95), 12, 28.0, Color(UI.GOLD, 0.35), 1))
 	keys_panel.visible = false
 	root.add_child(keys_panel)
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 10)
+	vb.add_theme_constant_override("separation", 14)
 	keys_panel.add_child(vb)
-	var head := _label(vb, 30, Color(1, 0.9, 0.5))
-	head.text = "ALL KEYS          F1  close"
+	var head := HBoxContainer.new()
+	vb.add_child(head)
+	var title := _label(head, 30, UI.GOLD, true)
+	title.text = "ALL KEYS"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var close := _label(head, 16, UI.DIM)
+	close.text = "F1 to close"
+	close.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var cols := HBoxContainer.new()
-	cols.add_theme_constant_override("separation", 48)
+	cols.add_theme_constant_override("separation", 40)
 	vb.add_child(cols)
+	# The sections, shared out over three columns of about the same length
+	var secs: Array = []
+	var rows := 0
 	for col in KEYS:
+		for sec in col:
+			secs.append(sec)
+			rows += sec[1].size() + 2
+	var per := ceili(rows / 3.0)
+	var split: Array = [[]]
+	var n := 0
+	for sec in secs:
+		if n >= per and split.size() < 3:
+			split.append([])
+			n = 0
+		split[split.size() - 1].append(sec)
+		n += sec[1].size() + 2
+	for col in split:
 		var grid := GridContainer.new()
 		grid.columns = 2
-		grid.add_theme_constant_override("h_separation", 18)
-		grid.add_theme_constant_override("v_separation", 2)
+		grid.add_theme_constant_override("h_separation", 12)
+		grid.add_theme_constant_override("v_separation", 3)
 		cols.add_child(grid)
 		for sec in col:
-			var h := _label(grid, 17, Color(1, 0.75, 0.4))
+			var h := _label(grid, 16, UI.GOLD, true)
 			h.text = sec[0]
-			var gap := _label(grid, 17, Color.WHITE)
-			gap.text = " "
+			_label(grid, 16, Color.WHITE).text = " "
 			for kv in sec[1]:
-				var k := _label(grid, 15, Color(0.7, 0.85, 1.0))
+				var cap := PanelContainer.new()
+				var cs := UI.box(Color(1, 1, 1, 0.12), 4, 6.0, Color(1, 1, 1, 0.18), 1)
+				cs.content_margin_top = 1
+				cs.content_margin_bottom = 1
+				cap.add_theme_stylebox_override("panel", cs)
+				cap.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+				cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				var k := Label.new()
 				k.text = kv[0]
-				var v := _label(grid, 15, Color.WHITE)
+				k.add_theme_font_size_override("font_size", 13)
+				k.add_theme_font_override("font", UI.bold())
+				k.add_theme_color_override("font_color", Color(0.85, 0.9, 1.0))
+				cap.add_child(k)
+				grid.add_child(cap)
+				var v := Label.new()
 				v.text = kv[1]
-			var sp := _label(grid, 8, Color.WHITE)
-			sp.text = " "
-			var sp2 := _label(grid, 8, Color.WHITE)
-			sp2.text = " "
+				v.add_theme_font_size_override("font_size", 14)
+				v.add_theme_color_override("font_color", UI.TEXT)
+				v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				grid.add_child(v)
+			_label(grid, 6, Color.WHITE).text = " "
+			_label(grid, 6, Color.WHITE).text = " "
 	keys_panel.resized.connect(func():
 		keys_panel.position = (get_viewport().get_visible_rect().size - keys_panel.size) * 0.5)
 
@@ -525,72 +717,82 @@ func _process(delta: float) -> void:
 	var p := Game.player
 	if p == null:
 		return
+	var story = Game.story
+	var lobby: bool = Net.active and Net.phase == "lobby"
+	var cop := Net.my_team == "cop"
+	var s := Game.stars()
+
+	# Money and stars (cops: on duty)
 	shown_money = move_toward(shown_money, Game.money, maxf(absf(Game.money - shown_money) * 6.0, 40.0) * delta)
 	money_l.text = "$%s" % _commas(int(shown_money))
-	var s := Game.stars()
-	var flash := Game.now() - Game.last_crime < 3.0 and int(Game.now() * 4.0) % 2 == 0
-	var lobby: bool = Net.active and Net.phase == "lobby"
-	team_l.text = ("POLICE   " + Game.story.police.rank_name().to_upper()) if Net.my_team == "cop" and Game.story else ("POLICE" if Net.my_team == "cop" else "CONVICT")
-	safety_l.visible = Game.story != null and Game.story.started and not lobby
-	if safety_l.visible:
-		var sf: float = Game.story.police.safety
-		var line := "City safety %d%%" % int(sf)
-		if Net.my_team == "robber" and Net.active and s > 0:
-			line += "     Bounty on you: $%s" % _commas(Game.story.police.BOUNTY[s])
-		safety_l.text = line
-		safety_l.add_theme_color_override("font_color", Color(0.5, 0.9, 0.55) if sf >= 70.0 else (Color(0.95, 0.85, 0.4) if sf >= 45.0 else Color(1.0, 0.45, 0.35)))
-	clock_l.visible = not lobby
-	var hh := int(Game.clock)
-	var night := Game.darkness > 0.5
-	clock_l.text = "%s%02d:%02d  %s" % ["Raining   " if Game.wet > 0.3 else "", hh, int(fmod(Game.clock, 1.0) * 60.0), "night" if night else "day"]
-	team_l.add_theme_color_override("font_color", Color(0.45, 0.65, 1.0) if Net.my_team == "cop" else Color(1.0, 0.45, 0.35))
 	money_l.visible = not lobby
-	stars_l.visible = not lobby
+	stars_r.visible = not lobby and not cop
+	duty_pill.visible = not lobby and cop
+	if stars_r.visible:
+		var flash := Game.now() - Game.last_crime < 3.0 and int(Game.now() * 4.0) % 2 == 0
+		var lit := UI.hexc(Color(UI.GOLD, 0.45 if flash else 1.0))
+		stars_r.text = "[right][color=%s]%s[/color][color=#ffffff40]%s[/color][/right]" % [lit, "★".repeat(s), "★".repeat(5 - s)]
+
+	# The status card
+	if cop and story:
+		team_l.text = "POLICE · " + story.police.rank_name().to_upper()
+	else:
+		team_l.text = "POLICE" if cop else "CONVICT"
+	team_pill.get_theme_stylebox("panel").bg_color = UI.COP if cop else UI.ROBBER
+	var started: bool = story != null and story.started and not lobby
+	safety_l.visible = started
+	safety_bar.visible = started
+	if started:
+		var sf: float = story.police.safety
+		safety_l.text = "City safety %d%%" % int(sf)
+		safety_bar.value = sf
+		safety_bar.get_theme_stylebox("fill").bg_color = UI.MONEY if sf >= 70.0 else (UI.GOLD if sf >= 45.0 else UI.ROBBER)
+	bounty_l.visible = started and not cop and Net.active and s > 0
+	if bounty_l.visible:
+		bounty_l.text = "Bounty on you: $%s" % _commas(story.police.BOUNTY[s])
+	health_bar.value = p.health
+	health_n.text = str(int(ceilf(maxf(p.health, 0.0))))
+	health_bar.get_theme_stylebox("fill").bg_color = Color(0.9, 0.26, 0.3) if p.health > 30.0 or int(Game.now() * 3.0) % 2 == 0 else Color(1.0, 0.55, 0.5)
 	armour_bar.visible = Game.armour > 0.0
 	armour_bar.value = Game.armour
-	var story = Game.story
-	radio_l.text = story.dispatch_line() if story and Net.my_team == "cop" else ""
+	_weapon_text(p)
+
+	# Where you are and the time
+	where_box.visible = not lobby
+	_place_t -= delta
+	if _place_t <= 0.0 and Game.city:
+		_place_t = 0.5
+		place_l.text = Game.city.place_name(Game.player_body().global_position)
+	var hh := int(Game.clock)
+	clock_l.text = "%02d:%02d   %s%s" % [hh, int(fmod(Game.clock, 1.0) * 60.0), "night" if Game.darkness > 0.5 else "day", "  ·  raining" if Game.wet > 0.3 else ""]
+
+	# Radio, menu, prompt (rebuilt only when the text changes)
+	var radio: String = story.dispatch_line() if story and cop else ""
+	if radio != _radio:
+		_radio = radio
+		radio_box.visible = radio != ""
+		if radio != "":
+			_set_radio(radio)
 	var menu: String = story.panel() if story != null else ""
-	shop_l.visible = menu != ""
-	if shop_l.visible:
-		shop_l.text = menu
-		shop_l.size.y = 0.0
+	if menu != _shop:
+		_shop = menu
+		shop_l.visible = menu != ""
+		if menu != "":
+			shop_r.text = UI.menu_bb(menu)
+			shop_l.reset_size()
+	var hint: String = p.hint()
+	if hint != _prompt:
+		_prompt = hint
+		prompt_box.visible = hint.strip_edges() != ""
+		if prompt_box.visible:
+			prompt_r.text = "[center]%s[/center]" % UI.hint_bb(hint)
+
+	# Boxes that size themselves to their text: shrink them back when it gets shorter
+	for b in [prompt_box, radio_box, shop_l, prog_box]:
+		if b.visible and b.size != b.get_combined_minimum_size():
+			b.reset_size()
 	flash_r.color.a = move_toward(flash_r.color.a, 0.0, delta * 0.8)
-	if lobby:
-		stars_l.text = ""
-	elif Net.my_team == "cop":
-		stars_l.text = "ON DUTY"
-		stars_l.add_theme_color_override("font_color", Color(0.45, 0.65, 1.0))
-	else:
-		stars_l.text = "★".repeat(s) + "☆".repeat(5 - s)
-		stars_l.modulate = Color(1, 1, 1, 0.35 if flash else 1.0)
-	health_bar.value = p.health
-	cross.visible = (p.vehicle == null or p.vehicle.has_method("is_tank")) and not p.dead
-	if p.vehicle and p.vehicle.has_method("is_plane"):
-		var v: Node3D = p.vehicle
-		var stall := "   STALL" if not v.is_on_floor() and v.speed < v.stall_v + 3.0 else ""
-		if v.has_method("is_heli"):
-			stall = ""
-		var ab := "   AFTERBURNER" if v.get("afterburner") else ""
-		weapon_l.text = "%s   %s %d%%   %d km/h   altitude %d m%s%s" % [v.kind_name(), "rotor" if v.has_method("is_heli") else "throttle", int(v.throttle * 100.0), int(v.speed * 3.6), int(v.global_position.y), ab, stall]
-	elif p.vehicle and p.vehicle.has_method("is_tank"):
-		var t: Node3D = p.vehicle
-		var gun := "gun ready" if t.reload <= 0.0 else "loading %.1f s" % t.reload
-		weapon_l.text = "Tank   %d km/h   %s   armour %d%%" % [int(absf(t.speed) * 3.6), gun, int(maxf(t.health, 0.0) / 9.0)]
-	elif p.vehicle:
-		var c: Node3D = p.vehicle
-		weapon_l.text = "%s   %d km/h   %s   %d rpm" % [c.kind_name(), int(absf(c.speed) * 3.6), c.gear_name(), int(roundf(c.rpm / 50.0) * 50.0)]
-	else:
-		var w: Dictionary = p.weapon()
-		if p.reloading > 0.0:
-			weapon_l.text = "%s   reloading   %d" % [w.name, w.ammo]
-		elif w.kind == "melee":
-			weapon_l.text = w.name
-		elif w.clip > 0:
-			weapon_l.text = "%s   %s   %d" % [w.name, "▮".repeat(w.loaded) + "▯".repeat(w.clip - w.loaded), w.ammo]
-		else:
-			weapon_l.text = "%s   %d" % [w.name, w.ammo]
-	prompt_l.text = p.hint()
+	cross.visible = (p.vehicle == null or p.vehicle.has_method("is_tank")) and not p.dead and p.ride == null
 	if Input.is_action_just_pressed("help"):
 		help_l.visible = not help_l.visible
 	if Input.is_action_just_pressed("map"):
@@ -603,30 +805,82 @@ func _process(delta: float) -> void:
 		if _map_redraw <= 0.0:
 			_map_redraw = 4.0
 			map_view_full.render_target_update_mode = SubViewport.UPDATE_ONCE
-	hurt.color.a = move_toward(hurt.color.a, 0.0, delta * 1.2)
+	hurt.modulate.a = move_toward(hurt.modulate.a, 0.0, delta * 1.2)
 	fps_l.visible = Game.opt("show_fps")
 	if fps_l.visible:
 		fps_l.text = "%d FPS" % Engine.get_frames_per_second()
 	_online_t -= delta
 	if _online_t <= 0.0:
 		_online_t = 1.0
-		online_l.visible = Net.active
+		online_box.visible = Net.active
 		if Net.active:
-			var t := "ONLINE   " + Net.player_names()
+			var t := "ONLINE   ·   " + Net.player_names()
 			if Net.is_host:
 				var addr: Dictionary = Net.my_addresses()
 				var a: Array = addr.tailscale if addr.tailscale.size() > 0 else addr.lan
 				if a.size() > 0:
-					t += "      join address: %s" % a[0]
+					t += "   ·   join address: %s" % a[0]
 			online_l.text = t
-	# Minimap camera hovers above the player, rotated with the view
+	# Minimap camera hovers above the player, rotated with the view; N on the rim
 	_map_frame += 1
 	if _map_frame % 3 == 0:
 		map_view.render_target_update_mode = SubViewport.UPDATE_ONCE
 	var body := Game.player_body()
+	var yaw: float = Game.cam_rig.yaw
 	map_cam.global_transform = Transform3D(
-		Basis(Vector3.UP, Game.cam_rig.yaw) * Basis(Vector3.RIGHT, -PI / 2),
+		Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -PI / 2),
 		Vector3(body.global_position.x, body.global_position.y + 200.0, body.global_position.z))
+	var r := map_frame.get_global_rect()
+	north.position = r.get_center() + Vector2(sin(yaw), -cos(yaw)) * (r.size.x * 0.5 - 2.0) - north.size * 0.5
+
+
+## The gun in your hands, or the vehicle you're in: a name and the details.
+func _weapon_text(p) -> void:
+	var name := ""
+	var detail := ""
+	if p.vehicle and p.vehicle.has_method("is_plane"):
+		var v: Node3D = p.vehicle
+		name = v.kind_name()
+		detail = "%s %d%%  ·  %d km/h  ·  %d m up" % ["rotor" if v.has_method("is_heli") else "throttle", int(v.throttle * 100.0), int(v.speed * 3.6), int(v.global_position.y)]
+		if v.get("afterburner"):
+			detail += "  ·  AFTERBURNER"
+		if not v.has_method("is_heli") and not v.is_on_floor() and v.speed < v.stall_v + 3.0:
+			detail += "  ·  STALL"
+	elif p.vehicle and p.vehicle.has_method("is_tank"):
+		var t: Node3D = p.vehicle
+		name = "Tank"
+		detail = "%d km/h  ·  %s  ·  armour %d%%" % [int(absf(t.speed) * 3.6), "gun ready" if t.reload <= 0.0 else "loading %.1f s" % t.reload, int(maxf(t.health, 0.0) / 9.0)]
+	elif p.vehicle:
+		var c: Node3D = p.vehicle
+		name = c.kind_name()
+		detail = "%d km/h  ·  %s  ·  %d rpm" % [int(absf(c.speed) * 3.6), c.gear_name(), int(roundf(c.rpm / 50.0) * 50.0)]
+	elif p.ride:
+		name = "Riding along"
+		var w: Dictionary = p.weapon()
+		detail = w.name
+	else:
+		var w: Dictionary = p.weapon()
+		name = w.name
+		if p.reloading > 0.0:
+			detail = "reloading  ·  %d" % w.ammo
+		elif w.kind == "melee":
+			detail = ""
+		elif w.clip > 0:
+			detail = "%s  %d" % ["▮".repeat(w.loaded) + "▯".repeat(w.clip - w.loaded), w.ammo]
+		else:
+			detail = "%d" % w.ammo
+	weapon_l.text = name
+	detail_l.text = detail
+
+
+func _set_radio(line: String) -> void:
+	var parts: Array = []
+	for seg in line.split("   ", false):
+		seg = seg.strip_edges()
+		if seg != "" and seg != "RADIO":
+			parts.append(UI.esc(seg))
+	var tag := "[bgcolor=%s][color=#ffffff][b] RADIO [/b][/color][/bgcolor]   " % UI.hexc(UI.RADIO)
+	radio_r.text = tag + "[color=#ffffff59]  ·  [/color]".join(parts)
 
 
 func _commas(n: int) -> String:
@@ -638,24 +892,74 @@ func _commas(n: int) -> String:
 	return ("-" if n < 0 else "") + s + out
 
 
+## A message: a little card under the money, with a coloured edge (green for
+## money in, orange for money out, red for the radio). The same message twice
+## in a row counts up instead of stacking.
 func _on_message(text: String) -> void:
 	if text == "":
 		return
-	var l := _label(feed, 22, Color.WHITE)
+	var n := feed.get_child_count()
+	if n > 0:
+		var last: Control = feed.get_child(n - 1)
+		if last.get_meta("text", "") == text and not last.is_queued_for_deletion():
+			var k: int = last.get_meta("count", 1) + 1
+			last.set_meta("count", k)
+			var ll: Label = last.get_meta("label")
+			ll.text = "%s   ×%d" % [text, k]
+			ll.custom_minimum_size.x = _text_w(ll.text)
+			_toast_life(last, text)
+			return
+	var accent := Color(1, 1, 1, 0.3)
+	if text.begins_with("+$"):
+		accent = UI.MONEY
+	elif text.begins_with("-$"):
+		accent = UI.WARN
+	elif text.begins_with("RADIO"):
+		accent = UI.RADIO
+	var pc := PanelContainer.new()
+	var sb := UI.box(Color(0.05, 0.06, 0.09, 0.8), 6, 12.0)
+	sb.border_width_left = 4
+	sb.border_color = accent
+	pc.add_theme_stylebox_override("panel", sb)
+	pc.size_flags_horizontal = Control.SIZE_SHRINK_END
+	pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var l := Label.new()
 	l.text = text
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	l.add_theme_font_size_override("font_size", 17)
+	l.add_theme_color_override("font_color", UI.TEXT)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	l.custom_minimum_size.x = 430
-	if feed.get_child_count() > 6:
-		feed.get_child(0).queue_free()
+	l.custom_minimum_size.x = _text_w(text)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pc.add_child(l)
+	pc.set_meta("text", text)
+	pc.set_meta("label", l)
+	feed.add_child(pc)
+	while feed.get_child_count() > FEED_MAX:
+		var old := feed.get_child(0)
+		feed.remove_child(old)
+		old.queue_free()
+	pc.modulate.a = 0.0
+	_toast_life(pc, text)
+
+
+func _text_w(text: String) -> float:
+	return minf(ThemeDB.fallback_font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x + 4.0, 390.0)
+
+
+func _toast_life(pc: Control, text: String) -> void:
+	var old: Tween = pc.get_meta("tween") if pc.has_meta("tween") else null
+	if old and old.is_valid():
+		old.kill()
 	var tw := create_tween()
-	tw.tween_interval(4.0)
-	tw.tween_property(l, "modulate:a", 0.0, 1.0)
-	tw.tween_callback(l.queue_free)
+	tw.tween_property(pc, "modulate:a", 1.0, 0.15)
+	tw.tween_interval(clampf(3.5 + text.length() * 0.03, 4.0, 8.0))
+	tw.tween_property(pc, "modulate:a", 0.0, 0.6)
+	tw.tween_callback(pc.queue_free)
+	pc.set_meta("tween", tw)
 
 
 func flash_damage() -> void:
-	hurt.color.a = 0.35
+	hurt.modulate.a = 0.75
 
 
 ## The whole screen lights up in colour c, then fades.
@@ -671,15 +975,36 @@ func set_lockpick(pos: float, zone: float, width: float, hits: int, need: int) -
 	pick_zone.position.x = (zone - width * 0.5) * 440.0
 	pick_zone.size.x = width * 440.0
 	pick_pin.position.x = pos * 440.0 - 2.5
-	pick_l.text = "Picking the lock   %s   F when the pin is in the green" % ("●".repeat(hits) + "○".repeat(need - hits))
+	pick_l.text = "Picking the lock   %s   F  in the green" % ("●".repeat(hits) + "○".repeat(need - hits))
 
 
+const BAD_NEWS := ["BUSTED", "UNDER ARREST", "TYRES SHREDDED", "THE HOST LEFT", "YOU TALKED", "FLATTENED", "WASTED", "DEAD", "KILLED"]
+const POLICE_NEWS := ["ON DUTY", "BOOKED", "PROMOTED", "SUSPECT BOOKED", "STASH SEIZED", "CONFESSION", "INTERROGATION"]
+
+
+## Big words across the middle of the screen, on a dark band. Red for bad
+## news, blue for police business, gold for everything else.
 func big_text(text: String, secs: float) -> void:
+	var c := UI.GOLD
+	for w in BAD_NEWS:
+		if text.begins_with(w) or text.contains(w):
+			c = UI.ROBBER
+	for w in POLICE_NEWS:
+		if text.begins_with(w):
+			c = UI.COP
 	big_l.text = text
-	var tw := create_tween()
-	tw.tween_property(big_l, "modulate:a", 1.0, 0.3)
-	tw.tween_interval(secs)
-	tw.tween_property(big_l, "modulate:a", 0.0, 0.6)
+	big_l.add_theme_color_override("font_color", c)
+	if _big_tw and _big_tw.is_valid():
+		_big_tw.kill()
+	big_l.scale = Vector2.ONE * 1.18
+	_big_tw = create_tween()
+	_big_tw.set_parallel(true)
+	_big_tw.tween_property(big_l, "modulate:a", 1.0, 0.2)
+	_big_tw.tween_property(big_band, "modulate:a", 1.0, 0.2)
+	_big_tw.tween_property(big_l, "scale", Vector2.ONE, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_big_tw.chain().tween_interval(secs)
+	_big_tw.chain().tween_property(big_l, "modulate:a", 0.0, 0.5)
+	_big_tw.parallel().tween_property(big_band, "modulate:a", 0.0, 0.5)
 
 
 func menu_open() -> bool:
@@ -703,4 +1028,6 @@ func flash_alert(text: String) -> void:
 func set_progress(v: float, text: String) -> void:
 	prog_box.visible = v >= 0.0
 	prog_bar.value = v
-	prog_l.text = text
+	if prog_l.text != text:
+		prog_l.text = text
+		prog_box.reset_size()

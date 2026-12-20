@@ -135,7 +135,7 @@ func _process(delta: float) -> void:
 	elif _rain.emitting:
 		_rain.emitting = false
 		_rain_floor.visible = false     # (it redraws the rooftops as you move: only while it rains)
-	var vol := -60.0 if Game.wet < 0.02 else lerpf(-26.0, -6.0, Game.wet)
+	var vol := -60.0 if Game.wet < 0.02 else lerpf(-30.0, -13.0, Game.wet)
 	_rain_snd.volume_db = vol
 	if vol > -59.0 and not _rain_snd.playing:
 		_rain_snd.play()

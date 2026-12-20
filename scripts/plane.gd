@@ -343,7 +343,7 @@ func _animate(delta: float) -> void:
 	beacon.visible = on and fmod(light_t + 0.5, 1.0) < 0.12
 	engine.stream_paused = prop_rpm < 50.0
 	engine.pitch_scale = clampf(prop_rpm / 1200.0, 0.4, 2.5)
-	engine.volume_db = -9.0 + clampf((prop_rpm - 700.0) / 1800.0, 0.0, 1.0) * 8.0 + (2.0 if driver == "player" else -3.0)
+	engine.volume_db = -11.0 + clampf((prop_rpm - 700.0) / 1800.0, 0.0, 1.0) * 8.0 + (2.0 if driver == "player" else -3.0)
 
 
 func _check_crash(was_air: bool, fwd: Vector3) -> void:

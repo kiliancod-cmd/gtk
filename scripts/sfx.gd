@@ -601,20 +601,39 @@ func _rotor() -> PackedFloat32Array:
 	return s
 
 
-## Rain: a soft hiss with drops ticking in it.
+## Rain: a soft, dark wash of falling water (mostly low and mid noise,
+## swelling gently), thousands of tiny drops spattering (short bursts of
+## noise, most of them faint) and now and then a fat drop with a little
+## "plip". Four seconds long, so the loop doesn't give itself away.
 func _rain() -> PackedFloat32Array:
-	var w := _noise(2.0)
-	var lo := _loop_lp(w, 5500.0)
-	var lo2 := _loop_lp(w, 900.0)
-	var s := _buf(2.0)
-	for i in s.size():
-		s[i] = (lo[i] - lo2[i]) * 0.5
-	for d in 260:
-		var at := _rng.randi_range(0, s.size() - 400)
-		var amp := _rng.randf_range(0.2, 0.9)
-		var f := _rng.randf_range(1800.0, 5200.0)
-		for k in 300:
-			s[at + k] += sin(TAU * f * k / RATE) * amp * exp(-k / 40.0)
+	var secs := 4.0
+	var w := _noise(secs)
+	var body := _loop_lp(w, 2200.0)
+	var low := _loop_lp(w, 320.0)
+	var s := _buf(secs)
+	var n := s.size()
+	for i in n:
+		var t := float(i) / RATE
+		# slow swells that come round exactly once per loop, so it joins up
+		var swell := 0.88 + 0.12 * sin(TAU * t / secs * 2.0) * sin(TAU * t / secs * 3.0 + 1.0)
+		s[i] = ((body[i] - low[i]) * 0.5 + low[i] * 0.45) * swell
+	var hiss := _loop_lp(w, 6000.0)
+	for d in int(secs * 520.0):
+		var at := _rng.randi_range(0, n - 100)
+		var amp := pow(_rng.randf(), 3.0) * 0.55
+		var length := _rng.randi_range(18, 80)
+		var src := _rng.randi_range(0, n - 100)
+		for k in length:
+			s[at + k] += hiss[src + k] * amp * exp(-float(k) / (length * 0.3))
+	for d in int(secs * 5.0):
+		var at := _rng.randi_range(0, n - 700)
+		var f0 := _rng.randf_range(900.0, 1700.0)
+		var amp := _rng.randf_range(0.03, 0.08)
+		var ph := 0.0
+		for k in 600:
+			var t := float(k) / RATE
+			ph += TAU * f0 * (1.0 + t * 25.0) / RATE   # a bubble: the pitch slides up
+			s[at + k] += sin(ph) * amp * exp(-t * 95.0)
 	return s
 
 

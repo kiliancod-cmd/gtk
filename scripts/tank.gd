@@ -354,10 +354,10 @@ func _sound() -> void:
 	var load := maxf(absf(throttle), absf(steer))
 	var near := driver == "player"
 	engine.pitch_scale = 0.7 + 0.45 * absf(speed) / MAX_FWD + 0.15 * load
-	engine.volume_db = (-3.0 if near else -9.0) + load * 5.0
+	engine.volume_db = (-5.0 if near else -11.0) + load * 5.0
 	if moving:
 		tracks.pitch_scale = clampf((absf(speed) + absf(_yaw_rate) * 3.0) / 7.0, 0.35, 1.6)
-		tracks.volume_db = (-6.0 if near else -10.0) + clampf(absf(speed) / MAX_FWD, 0.0, 1.0) * 5.0
+		tracks.volume_db = (-8.0 if near else -12.0) + clampf(absf(speed) / MAX_FWD, 0.0, 1.0) * 5.0
 
 
 # ---------------------------------------------------------------- getting in and out

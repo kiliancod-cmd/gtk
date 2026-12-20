@@ -2,7 +2,10 @@ extends CanvasLayer
 ## The game menu (Esc): resume, settings, back to the start menu, or quit.
 ## Alone the game pauses behind it; online the world keeps going.
 
+const UI = preload("res://scripts/ui_style.gd")
+
 var root: Control
+var panel: PanelContainer
 var main_box: VBoxContainer
 var settings_box: VBoxContainer
 var title_l: Label
@@ -14,28 +17,29 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	root = Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.theme = UI.theme()
 	add_child(root)
 	var dim := ColorRect.new()
 	dim.color = Color(0.02, 0.03, 0.06, 0.62)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(dim)
 
-	var panel := PanelContainer.new()
+	panel = PanelContainer.new()
 	panel.set_anchors_preset(Control.PRESET_CENTER)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.1, 0.12, 0.17, 0.96)
-	sb.set_corner_radius_all(12)
-	sb.set_content_margin_all(28)
-	sb.border_color = Color(0.95, 0.75, 0.3)
-	sb.set_border_width_all(2)
+	var sb := UI.box(Color(0.06, 0.07, 0.1, 0.96), 14, 34.0, Color(UI.GOLD, 0.45), 1)
+	sb.content_margin_top = 26
+	sb.content_margin_bottom = 30
+	sb.shadow_color = Color(0, 0, 0, 0.4)
+	sb.shadow_size = 24
 	panel.add_theme_stylebox_override("panel", sb)
 	root.add_child(panel)
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 14)
 	panel.add_child(col)
 	title_l = Label.new()
-	title_l.add_theme_font_size_override("font_size", 40)
-	title_l.add_theme_color_override("font_color", Color(0.95, 0.75, 0.3))
+	title_l.add_theme_font_size_override("font_size", 38)
+	title_l.add_theme_font_override("font", UI.bold())
+	title_l.add_theme_color_override("font_color", UI.GOLD)
 	title_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(title_l)
 
@@ -100,12 +104,20 @@ func _show_main() -> void:
 	title_l.text = "PAUSED" if not Net.active else "GAME MENU"
 	main_box.visible = true
 	settings_box.visible = false
+	_fit()
 
 
 func _show_settings() -> void:
 	title_l.text = "SETTINGS"
 	main_box.visible = false
 	settings_box.visible = true
+	_fit()
+
+
+## Shrink the panel to what's showing and keep it in the middle.
+func _fit() -> void:
+	panel.reset_size()
+	panel.position = (root.get_viewport_rect().size - panel.size) * 0.5
 
 
 ## Leave this game: online that means disconnecting.
@@ -120,8 +132,8 @@ func _to_main_menu() -> void:
 func _button(parent: Node, text: String, f: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.custom_minimum_size = Vector2(380, 50)
-	b.add_theme_font_size_override("font_size", 22)
+	b.custom_minimum_size = Vector2(400, 50)
+	b.add_theme_font_size_override("font_size", 21)
 	b.pressed.connect(f)
 	parent.add_child(b)
 	return b
