@@ -152,6 +152,8 @@ func net_spawn_vehicle(kind: String, paint: Color, xf: Transform3D) -> Node3D:
 	if parts[0] == "plane":
 		v = Airplane.new()
 		v.paint = paint
+		if parts.size() > 1:
+			v.set_type(int(parts[1]))
 	elif parts[0] == "jet":
 		v = Jet.new()
 		v.paint = paint

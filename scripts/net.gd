@@ -455,7 +455,7 @@ static func kind_of(v: Node) -> String:
 	if v.has_method("is_heli"):
 		return "heli"
 	if v.has_method("is_plane"):
-		return "plane"
+		return ("plane:%d" % v.ptype) if v.ptype >= 0 else "plane"
 	if v.police:
 		return "police:%d" % v.style
 	return ("sports:%d" if v.sports else "car:%d") % v.style

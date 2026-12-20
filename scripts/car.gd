@@ -15,7 +15,9 @@ const SPORTS_COLORS := [Color(0.9, 0.06, 0.06), Color(1.0, 0.78, 0.0), Color(1.0
 	Color(0.0, 0.6, 0.9), Color(0.85, 0.12, 0.55), Color(0.08, 0.08, 0.09), Color(0.96, 0.96, 0.96)]
 
 # Drivetrain per kind of car: idle and redline rpm, the speed (m/s) at redline in
-# each gear, acceleration in first gear at full torque, drag, brakes, tyre grip
+# each gear, acceleration in first gear at full torque, drag, brakes, tyre grip,
+# and weight (1 = an ordinary car: a lighter car is shoved further in a crash and
+# shoves others less)
 const SPECS := {
 	"car": {"idle": 800.0, "red": 6200.0, "gears": [7.5, 12.5, 17.5, 22.5, 27.5], "a0": 6.0, "drag": 0.0007,
 		"brake": 8.5, "grip": 7.5, "shift": 0.38, "steer": 0.6},
@@ -25,8 +27,10 @@ const SPECS := {
 		"brake": 7.5, "grip": 6.9, "shift": 0.42, "steer": 0.62},
 	"sports": {"idle": 950.0, "red": 7800.0, "gears": [11.0, 17.5, 24.0, 30.5, 37.0, 43.5], "a0": 10.0, "drag": 0.0005,
 		"brake": 10.5, "grip": 9.6, "shift": 0.16, "steer": 0.55},
-	"hyper": {"idle": 1000.0, "red": 8600.0, "gears": [12.5, 20.0, 27.5, 35.0, 42.5, 50.5, 59.0], "a0": 13.0, "drag": 0.00042,
-		"brake": 12.0, "grip": 10.8, "shift": 0.09, "steer": 0.53},
+	# The hypercar is all carbon fibre: a quarter lighter, so it pulls harder,
+	# stops shorter and turns in sharper, but gets knocked about more
+	"hyper": {"idle": 1000.0, "red": 8600.0, "gears": [12.5, 20.0, 27.5, 35.0, 42.5, 50.5, 59.0], "a0": 15.5, "drag": 0.00042,
+		"brake": 13.8, "grip": 11.8, "shift": 0.09, "steer": 0.53, "mass": 0.75},
 }
 
 var police := false
@@ -400,7 +404,7 @@ func _shift(to: int) -> void:
 
 
 func push(v: Vector3) -> void:
-	pv += Vector3(v.x, 0, v.z)
+	pv += Vector3(v.x, 0, v.z) / float(spec.get("mass", 1.0))
 
 
 func _collisions(fwd: Vector3, v_before: float) -> void:
@@ -437,7 +441,7 @@ func _collisions(fwd: Vector3, v_before: float) -> void:
 				Game.cam_rig.shake(clampf(impact / 30.0, 0.1, 0.6))
 		if col and col.has_method("is_car") and impact > 6.0:
 			col.take_damage(impact * 1.5, self, c.get_position())
-			col.push(fwd * v_before * 0.4)
+			col.push(fwd * v_before * 0.4 * float(spec.get("mass", 1.0)))
 		# Fast enough to smash straight through a wall
 		if impact > 20.0 and col and col.has_method("destroy_sphere"):
 			col.destroy_sphere(c.get_position() + fwd * 0.5, 1.8)

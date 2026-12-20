@@ -44,6 +44,10 @@ func _ready() -> void:
 		await _sports_lock(p)
 	elif only == "country":
 		await _country(p)
+	elif only == "villa":
+		await _villa(p)
+	elif only == "planes":
+		await _new_planes(p)
 	elif only == "":
 		await _everything(p)
 	# Put the real rank back the way it was
@@ -68,6 +72,8 @@ func _everything(p) -> void:
 	await _drugs(p)
 	await _sports_lock(p)
 	await _country(p)
+	await _villa(p)
+	await _new_planes(p)
 
 
 func _ranks(p) -> void:
@@ -355,6 +361,7 @@ func _manhunt(p) -> void:
 	car.paint = Color(0.8, 0.2, 0.1)
 	car.position = start
 	car.rotation.y = -PI / 2
+	car.set_meta("keep", true)     # (we may still be far off: the traffic would clear it away)
 	main.add_child(car)
 	await _wait(0.3)
 	p.enter_vehicle(car)
@@ -479,6 +486,7 @@ func _day_night(p) -> void:
 	car.paint = Color(0.15, 0.35, 0.8)
 	car.position = start
 	car.rotation.y = -PI / 2
+	car.set_meta("keep", true)     # (we may still be far off: the traffic would clear it away)
 	main.add_child(car)
 	await _wait(0.3)
 	p.enter_vehicle(car)
@@ -509,6 +517,100 @@ func _day_night(p) -> void:
 	sky.rain_target = 0.0
 	Game.wet = 0.0
 	Game.clock = 10.0
+
+
+# ---------------------------------------------------------------- the two new planes
+
+func _new_planes(p) -> void:
+	_robber(p)
+	var es = Game.story.estate
+	var ps: Rect2 = Game.city.PLANE_SHOP
+	p.global_position = Vector3(ps.get_center().x, 0.2, ps.position.y + 3.0)
+	await _wait(0.4)
+	print("[r12] plane shop: '%s' | %s" % [p.hint(), Game.story.panel().replace("\n", " | ")])
+	Game.money = 200000
+	var bought: Array = []
+	for k in [3, 4]:
+		var v = es.buy_plane(k)
+		bought.append(v)
+		await _wait(0.4)
+		print("[r12] bought: %s (frame %d, %s, health %d, roll %.1f) money left %d" % [v.kind_name() if v else "none", v.frame if v else -1, "Net kind " + Net.kind_of(v) if v else "", int(v.health) if v else 0, v.roll_rate if v else 0.0, Game.money])
+	if shots:
+		for i in bought.size():
+			var v = bought[i]
+			if v == null:
+				continue
+			p.global_position = v.global_position + Vector3(-9.0, 0.3, 7.0)
+			Game.cam_rig.yaw = -0.9
+			Game.cam_rig.pitch = -0.12
+			await _wait(1.0)
+			await _shot("137_plane_%s" % v.kind_name().to_lower())
+	# Fly each one: full power, climb, then a full roll for a second
+	for v in bought:
+		if v == null:
+			continue
+		v.set_meta("unlocked", true)
+		p.global_position = v.global_position + Vector3(0, 0.2, 4.0)
+		await _wait(0.2)
+		p._try_enter()
+		v.global_position = Vector3(555, 150, 200)
+		v.rotation = Vector3(0, PI, 0)
+		v.speed = 30.0
+		v.throttle = 1.0
+		v.prop_rpm = 2500.0
+		await _wait(6.0)
+		var s6: float = v.speed
+		var r0: float = v.global_transform.basis.x.y
+		Input.action_press("right")
+		await _wait(0.6)
+		Input.action_release("right")
+		var bank: float = rad_to_deg(asin(clampf(v.global_transform.basis.x.y, -1.0, 1.0)))
+		print("[r12] %s in the air: %d km/h after 6 s at full power (prop spinning %s, extra props %d), banked %d deg in 0.6 s" % [v.kind_name(), int(s6 * 3.6), v.disc.visible, v.extra_props.size(), int(absf(bank))])
+		if shots and v.frame == 2:
+			Game.cam_rig.pitch = -0.2
+			await _shot("138_twin_flying")
+		await _wait(20.0)
+		print("[r12] %s after 26 s: %d km/h" % [v.kind_name(), int(v.speed * 3.6)])
+		p.exit_vehicle()
+		await _wait(0.3)
+		v.queue_free()
+	Game.cam_rig.pitch = -0.08
+
+
+# ---------------------------------------------------------------- the Hillside Villa's details
+
+func _villa(p) -> void:
+	_robber(p)
+	var door: Vector3 = Game.city.properties[2].door
+	var stools := 0
+	for s in Game.city.seats:
+		if s.p.distance_to(door) < 30.0 and absf(s.h - 0.78) < 0.01:
+			stools += 1
+	print("[r12] villa: %d bar stools to sit on, %d seats in all" % [stools, Game.city.seats.filter(func(s): return s.p.distance_to(door) < 30.0).size()])
+	if not shots:
+		return
+	Game.clock = 12.0
+	var views := [[Vector3(3, 0.3, -11), PI * 0.97, 0.1, "130_villa_front"], [Vector3(-8, 0.3, 22.5), -0.64, -0.2, "131_villa_garden"],
+		[Vector3(-1, 0.3, 3.5), PI / 2, -0.1, "132_villa_living"], [Vector3(2, 0.3, 8.5), -2.1, -0.15, "133_villa_kitchen"],
+		[Vector3(-2, 0.3, 8.5), 2.1, -0.15, "134_villa_bedroom"]]
+	for vw in views:
+		p.global_position = door + vw[0]
+		Game.cam_rig.yaw = vw[1]
+		Game.cam_rig.pitch = vw[2]
+		await _wait(1.0)
+		await _shot(vw[3])
+	Game.clock = 21.5
+	p.global_position = door + Vector3(3, 0.3, -11)
+	Game.cam_rig.yaw = PI * 0.97
+	Game.cam_rig.pitch = 0.1
+	await _wait(1.5)
+	await _shot("135_villa_night")
+	p.global_position = door + Vector3(10, 0.3, 21.5)
+	Game.cam_rig.yaw = 0.45
+	await _wait(1.0)
+	await _shot("136_villa_garden_night")
+	Game.clock = 10.0
+	Game.cam_rig.pitch = -0.08
 
 
 # ---------------------------------------------------------------- the countryside
@@ -637,6 +739,7 @@ func _garage(p) -> void:
 	car.paint = Color(0.2, 0.6, 0.3)
 	car.position = spot + Vector3(-14.0, 0, 0)
 	car.rotation.y = -PI / 2
+	car.set_meta("keep", true)     # (we may still be far off: the traffic would clear it away)
 	main.add_child(car)
 	await _wait(0.3)
 	p.enter_vehicle(car)

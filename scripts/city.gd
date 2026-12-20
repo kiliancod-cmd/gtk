@@ -2289,7 +2289,175 @@ func _villa(x0: float, z0: float, w: float) -> Array:
 	for p in [Vector3(x0 + 9.0, 0, z0 + 18.5), Vector3(x0 + 17.0, 0, z0 + 18.5)]:
 		_deco(Vector3(0.12, 1.1, 0.12), p + Vector3(0, 0.55, 0), Color(0.2, 0.2, 0.22))
 		_deco(Vector3(0.3, 0.3, 0.3), p + Vector3(0, 1.2, 0), Color(1, 0.92, 0.7), true)
+	_villa_details(x0, z0, w, xa, xb, za, zb, h, split, pool, tub, dt, bed)
 	return [Vector3(mid, 0, za), Rect2(xa + 0.3, za + 0.3, xb - xa - 0.6, zb - za - 0.6), h]
+
+
+## The finishing touches on the Hillside Villa, inside and out.
+func _villa_details(x0: float, z0: float, w: float, xa: float, xb: float, za: float, zb: float, h: float,
+		split: float, pool: Vector3, tub: Vector3, dt: Vector3, bed: Vector3) -> void:
+	var mid := (xa + xb) * 0.5
+	var white := Color(0.95, 0.94, 0.9)
+	var wood := Color(0.55, 0.38, 0.24)
+	var stone := Color(0.86, 0.82, 0.74)
+	var tile := Color(0.72, 0.38, 0.27)
+	var glass := Color(0.55, 0.72, 0.82)
+	var warm := Color(1, 0.88, 0.6)
+	# --- The roof: a hipped tile roof in three steps, a ridge, and a chimney
+	for k in 3:
+		var shrink := 2.0 + k * 4.0
+		_deco(Vector3(xb - xa + 2.0 - shrink, 0.45, zb - za + 2.0 - shrink), Vector3(mid, h + 0.8 + k * 0.45, (za + zb) * 0.5),
+			tile.darkened(0.05 * k))
+		# a darker line of tiles along each step's edge
+		_deco(Vector3(xb - xa + 2.1 - shrink, 0.08, 0.14), Vector3(mid, h + 0.6 + k * 0.45, za - 1.0 + shrink * 0.5), tile.darkened(0.25))
+		_deco(Vector3(xb - xa + 2.1 - shrink, 0.08, 0.14), Vector3(mid, h + 0.6 + k * 0.45, zb + 1.0 - shrink * 0.5), tile.darkened(0.25))
+	_deco(Vector3(xb - xa - 12.0, 0.3, 1.0), Vector3(mid, h + 2.3, (za + zb) * 0.5), tile.darkened(0.3))
+	_deco(Vector3(1.0, 2.4, 1.4), Vector3(xa + 0.6, h + 1.4, za + 3.6), stone)
+	_deco(Vector3(1.2, 0.15, 1.6), Vector3(xa + 0.6, h + 2.65, za + 3.6), Color(0.3, 0.3, 0.32))
+	# --- Out front: a low stone wall with a lit gate, flower beds, a mailbox
+	var fz := z0 + 1.0
+	for seg in [[x0 + 1.0, mid - 1.6], [mid + 1.6, x0 + w - 1.0]]:
+		var a: float = seg[0]
+		var b: float = seg[1]
+		_solid(Vector3(b - a, 0.7, 0.4), Vector3((a + b) * 0.5, 0.35, fz), stone)
+		_deco(Vector3(b - a + 0.1, 0.08, 0.5), Vector3((a + b) * 0.5, 0.74, fz), stone.darkened(0.12))
+	for s in [-1.0, 1.0]:
+		var gp := Vector3(mid + s * 1.9, 0, fz)
+		_solid(Vector3(0.6, 1.4, 0.6), gp + Vector3(0, 0.7, 0), stone.darkened(0.06))
+		_deco(Vector3(0.35, 0.35, 0.35), gp + Vector3(0, 1.6, 0), warm, true)
+		# Flower beds along the house front
+		var bed_w := mid - 1.6 - xa
+		var bc := Vector3(mid + s * (1.6 + bed_w * 0.5), 0, za - 0.9)
+		_deco(Vector3(bed_w, 0.12, 1.1), bc + Vector3(0, 0.06, 0), Color(0.35, 0.25, 0.17))
+		_deco(Vector3(bed_w + 0.1, 0.14, 0.08), bc + Vector3(0, 0.07, -0.58), stone)
+		var n := int(bed_w / 0.7)
+		for k in n:
+			var fx: float = bc.x - bed_w * 0.5 + 0.35 + k * 0.7
+			_deco(Vector3(0.3, 0.35, 0.3), Vector3(fx, 0.3, bc.z + (0.2 if k % 2 == 0 else -0.2)), Color(0.25, 0.5, 0.22))
+			_deco(Vector3(0.2, 0.15, 0.2), Vector3(fx, 0.52, bc.z + (0.2 if k % 2 == 0 else -0.2)), FLOWERS[(k + (0 if s < 0 else 2)) % FLOWERS.size()])
+	_deco(Vector3(0.1, 1.1, 0.1), Vector3(mid + 2.6, 0.55, fz - 0.4), Color(0.25, 0.25, 0.27))
+	_deco(Vector3(0.45, 0.35, 0.6), Vector3(mid + 2.6, 1.25, fz - 0.4), Color(0.15, 0.3, 0.2))
+	_deco(Vector3(0.8, 0.06, 2.2), Vector3(mid, 0.05, fz + 1.3), Color(0.75, 0.72, 0.68))
+	# --- Windows on the sides and the back (glass, frame and sill, inside and out)
+	var wins := [[Vector3(xa, 1.9, split + 3.0), true, 2.0], [Vector3(xb, 1.9, zb - 2.6), true, 1.8],
+		[Vector3(xa + 7.5, 1.9, zb), false, 2.0], [Vector3(mid - 3.0, 1.9, za + 0.0), false, 0.0]]
+	for wn in wins:
+		var c: Vector3 = wn[0]
+		var on_x: bool = wn[1]
+		var ww: float = wn[2]
+		if ww <= 0.0:
+			continue
+		for side in [-1.0, 1.0]:
+			var off := Vector3(side * 0.22, 0, 0) if on_x else Vector3(0, 0, side * 0.22)
+			var gsz := Vector3(0.04, 1.3, ww) if on_x else Vector3(ww, 1.3, 0.04)
+			_deco(gsz, c + off, glass)
+			var fr := Vector3(0.08, 0.1, ww + 0.2) if on_x else Vector3(ww + 0.2, 0.1, 0.08)
+			_deco(fr, c + off * 1.15 + Vector3(0, 0.7, 0), Color(0.3, 0.3, 0.32))
+			_deco(fr, c + off * 1.15 + Vector3(0, -0.7, 0), Color(0.3, 0.3, 0.32))
+	# Wall lamps on the back
+	for lx in [xa + 4.5, mid + 4.5]:
+		_deco(Vector3(0.25, 0.35, 0.2), Vector3(lx, 2.7, zb + 0.32), warm, true)
+	# --- Living room: a bookshelf, a floor lamp, a rug pattern
+	var shelf := Vector3(xa + 8.7, 0, split - 0.32)
+	_solid(Vector3(2.2, 2.2, 0.4), shelf + Vector3(0, 1.1, 0), wood.darkened(0.15))
+	var book_c := [Color(0.7, 0.15, 0.15), Color(0.15, 0.3, 0.6), Color(0.9, 0.8, 0.3), Color(0.2, 0.5, 0.3), Color(0.9, 0.9, 0.85), Color(0.4, 0.25, 0.5)]
+	for row in 4:
+		_deco(Vector3(2.1, 0.05, 0.42), shelf + Vector3(0, 0.3 + row * 0.5, -0.02), wood)
+		var bx := -0.95
+		var k := 0
+		while bx < 0.9:
+			var bw: float = 0.08 + float((row * 7 + k * 3) % 4) * 0.025
+			var bh: float = 0.3 + float((row + k) % 3) * 0.05
+			_deco(Vector3(bw, bh, 0.3), shelf + Vector3(bx + bw * 0.5, 0.33 + row * 0.5 + bh * 0.5, -0.06), book_c[(row * 5 + k) % book_c.size()])
+			bx += bw + 0.015
+			k += 1
+			if k % 9 == 8:
+				bx += 0.25     # a gap, and a little vase
+				_deco(Vector3(0.12, 0.22, 0.12), shelf + Vector3(bx - 0.13, 0.44 + row * 0.5, -0.06), Color(0.2, 0.55, 0.6))
+	var fl := Vector3(xa + 6.6, 0, za + 6.0)
+	_deco(Vector3(0.05, 1.6, 0.05), fl + Vector3(0, 0.8, 0), Color(0.2, 0.2, 0.22))
+	_deco(Vector3(0.45, 0.35, 0.45), fl + Vector3(0, 1.7, 0), Color(1, 0.93, 0.78), true)
+	_deco(Vector3(0.35, 0.04, 0.35), fl + Vector3(0, 0.03, 0), Color(0.2, 0.2, 0.22))
+	_deco(Vector3(4.2, 0.035, 0.25), Vector3(xa + 4.5, 0.08, za + 2.2), Color(0.8, 0.8, 0.82))
+	_deco(Vector3(4.2, 0.035, 0.25), Vector3(xa + 4.5, 0.08, za + 4.8), Color(0.8, 0.8, 0.82))
+	# --- Dining: plates and glasses, a wine rack
+	for k in 3:
+		for s in [-1.0, 1.0]:
+			_deco(Vector3(0.32, 0.02, 0.32), dt + Vector3(-1.0 + k, 0.8, s * 0.42), Color(0.97, 0.97, 0.97))
+			_deco(Vector3(0.06, 0.16, 0.06), dt + Vector3(-0.75 + k, 0.87, s * 0.3), Color(0.85, 0.9, 0.95))
+	var rack := Vector3(xb - 3.2, 0, split - 0.3)
+	_solid(Vector3(1.4, 1.9, 0.4), rack + Vector3(0, 0.95, 0), wood.darkened(0.25))
+	for r in 5:
+		for c in 5:
+			_deco(Vector3(0.12, 0.12, 0.05), rack + Vector3(-0.5 + c * 0.25, 0.3 + r * 0.32, -0.21), Color(0.35, 0.05, 0.1) if (r + c) % 3 != 0 else Color(0.15, 0.3, 0.12))
+	# --- Bedroom: a dresser with a mirror, an armchair with a reading lamp
+	var dr := Vector3(mid - 0.45, 0, split + 3.2)
+	_solid(Vector3(0.55, 0.9, 1.6), dr + Vector3(0, 0.45, 0), Color(0.92, 0.9, 0.85))
+	for k in 3:
+		_deco(Vector3(0.04, 0.02, 1.4), dr + Vector3(-0.28, 0.2 + k * 0.28, 0), Color(0.7, 0.6, 0.4))
+	_deco(Vector3(0.05, 1.0, 0.8), dr + Vector3(0.18, 1.6, 0), Color(0.75, 0.85, 0.9), true)
+	_deco(Vector3(0.07, 1.1, 0.9), dr + Vector3(0.21, 1.6, 0), Color(0.7, 0.6, 0.4))
+	_chair(Vector3(xa + 7.0, 0, split + 1.3), PI * 0.75, Color(0.75, 0.2, 0.25))
+	_deco(Vector3(0.05, 1.4, 0.05), Vector3(xa + 7.9, 0.7, split + 0.8), Color(0.2, 0.2, 0.22))
+	_deco(Vector3(0.35, 0.3, 0.35), Vector3(xa + 7.9, 1.5, split + 0.8), Color(1, 0.9, 0.75), true)
+	# --- Kitchen: a hob and range hood, wall cabinets, a sink, stools at the island, pendant lights
+	var hob := Vector3(mid + 2.4, 1.0, zb - 0.6)
+	_deco(Vector3(0.9, 0.03, 0.55), hob, Color(0.08, 0.08, 0.09))
+	for k in 4:
+		_deco(Vector3(0.18, 0.035, 0.18), hob + Vector3(-0.22 + (k % 2) * 0.44, 0.01, -0.13 + (k / 2) * 0.26), Color(0.35, 0.1, 0.08))
+	_deco(Vector3(1.0, 0.45, 0.6), hob + Vector3(0, 1.3, 0.05), Color(0.75, 0.77, 0.8))
+	_deco(Vector3(0.35, 1.2, 0.3), hob + Vector3(0, 2.1, 0.15), Color(0.75, 0.77, 0.8))
+	_deco(Vector3(xb - mid - 4.4, 0.7, 0.35), Vector3((mid + 3.2 + xb - 1.2) * 0.5, 2.1, zb - 0.38), Color(0.92, 0.92, 0.9))
+	_deco(Vector3(0.5, 0.04, 0.8), Vector3(xb - 0.6, 0.98, zb - 2.6), Color(0.6, 0.62, 0.65))
+	_deco(Vector3(0.05, 0.35, 0.05), Vector3(xb - 0.25, 1.15, zb - 2.6), Color(0.8, 0.8, 0.82))
+	_deco(Vector3(0.25, 0.05, 0.05), Vector3(xb - 0.37, 1.32, zb - 2.6), Color(0.8, 0.8, 0.82))
+	for sx in [mid + 3.9, mid + 5.1]:
+		var st := Vector3(sx, 0, zb - 3.75)
+		_deco(Vector3(0.06, 0.7, 0.06), st + Vector3(0, 0.35, 0), Color(0.2, 0.2, 0.22))
+		_deco(Vector3(0.42, 0.08, 0.42), st + Vector3(0, 0.74, 0), Color(0.3, 0.3, 0.32))
+		_seat(st, _facing(Vector3(0, 0, 1)), 0.78)
+		_deco(Vector3(0.02, 1.0, 0.02), Vector3(sx, h - 0.5, zb - 2.8), Color(0.2, 0.2, 0.22))
+		_deco(Vector3(0.3, 0.25, 0.3), Vector3(sx, h - 1.1, zb - 2.8), warm, true)
+	# --- Out the back: decking, a dining table, a diving board, pool steps and
+	# lights, a flamingo float, string lights, a barbecue on the go
+	_deco(Vector3(xb - xa, 0.06, 1.0), Vector3(mid, 0.04, zb + 0.7), wood.lightened(0.1))
+	var od := Vector3(x0 + 21.5, 0, z0 + 17.6)
+	_solid(Vector3(2.0, 0.75, 0.9), od + Vector3(0, 0.375, 0), Color(0.92, 0.92, 0.9))
+	for k in 2:
+		for s in [-1.0, 1.0]:
+			_chair(od + Vector3(-0.5 + k, 0, s * 0.8), 0.0 if s > 0.0 else PI, Color(0.3, 0.3, 0.32))
+	_deco(Vector3(0.4, 0.3, 0.4), od + Vector3(0, 0.9, 0), Color(0.9, 0.6, 0.2))
+	var board := pool + Vector3(-5.0, 0, 0)
+	_solid(Vector3(0.8, 0.5, 0.8), board + Vector3(-1.0, 0.25, 0), Color(0.85, 0.85, 0.88))
+	_deco(Vector3(2.4, 0.08, 0.5), board + Vector3(0.3, 0.55, 0), Color(0.2, 0.55, 0.85))
+	for k in 3:
+		_deco(Vector3(0.45, 0.04, 1.6), pool + Vector3(4.75 - k * 0.45, 0.12 - k * 0.0, 0), Color(0.85, 0.95, 1.0))
+	for s in [-1.0, 1.0]:
+		for k in 3:
+			_deco(Vector3(0.2, 0.06, 0.04), pool + Vector3(-3.0 + k * 3.0, 0.1, s * 2.32), Color(0.7, 0.95, 1.0), true)
+	var fla := pool + Vector3(1.5, 0.16, 0.6)
+	for a in 6:
+		var d := Vector3(cos(a * TAU / 6.0), 0, sin(a * TAU / 6.0)) * 0.5
+		_deco(Vector3(0.35, 0.18, 0.35), fla + d, Color(1.0, 0.5, 0.7))
+	_deco(Vector3(0.15, 0.7, 0.15), fla + Vector3(0.5, 0.4, 0), Color(1.0, 0.5, 0.7))
+	_deco(Vector3(0.3, 0.15, 0.15), fla + Vector3(0.62, 0.8, 0), Color(1.0, 0.5, 0.7))
+	_deco(Vector3(0.12, 0.08, 0.1), fla + Vector3(0.8, 0.77, 0), Color(0.1, 0.1, 0.1))
+	var sl := z0 + 19.2
+	for s in [-1.0, 1.0]:
+		_deco(Vector3(0.1, 3.2, 0.1), Vector3(mid + s * 11.0, 1.6, sl), Color(0.25, 0.22, 0.2))
+	for k in 23:
+		var t := float(k) / 22.0
+		_deco(Vector3(0.14, 0.18, 0.14), Vector3(mid - 11.0 + t * 22.0, 3.05 - sin(t * PI) * 0.45, sl), warm, true)
+	_deco(Vector3(1.0, 0.04, 0.5), Vector3(x0 + 4.0, 0.92, z0 + 24.5), Color(0.35, 0.35, 0.37))
+	_deco(Vector3(0.8, 0.03, 0.4), Vector3(x0 + 4.0, 0.9, z0 + 24.5), Color(1.0, 0.4, 0.1), true)
+	_deco(Vector3(1.0, 0.5, 0.06), Vector3(x0 + 4.0, 1.15, z0 + 24.78), Color(0.2, 0.2, 0.22))
+	# Garden: stepping stones round the pool, flower pots by the hot tub
+	for k in 5:
+		_deco(Vector3(0.7, 0.05, 0.7), Vector3(x0 + 19.0 + (k % 2) * 0.4, 0.03, z0 + 19.0 + k * 1.4), Color(0.75, 0.72, 0.68))
+	for p in [tub + Vector3(-1.8, 0, -1.4), tub + Vector3(1.8, 0, -1.4)]:
+		_deco(Vector3(0.6, 0.5, 0.6), p + Vector3(0, 0.25, 0), Color(0.75, 0.45, 0.3))
+		_deco(Vector3(0.7, 0.4, 0.7), p + Vector3(0, 0.7, 0), Color(0.25, 0.5, 0.25))
+		_deco(Vector3(0.25, 0.2, 0.25), p + Vector3(0, 0.95, 0), FLOWERS[0])
 
 
 # ---------------------------------------------------------------- Cubeburg Aviation

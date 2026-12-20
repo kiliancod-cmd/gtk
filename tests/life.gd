@@ -471,19 +471,21 @@ func _hangar(p) -> void:
 	await _wait(0.3)
 	print("[life] in the hangar: hint='%s'" % p.hint())
 	Game.story.menu_key(0)
-	Game.story.menu_key(1)
-	Game.story.menu_key(2)
-	print("[life] rented a bay and bought 2 planes: bay=%s money=%d" % [es.bay, Game.money])
-	# Now the plane shop delivers to the bay
+	print("[life] rented a bay: hangar=%s money=%d; menu: %s" % [es.hangar, Game.money, Game.story.panel().replace("\n", " | ")])
+	# The plane shop delivers to the bay
 	var ps: Rect2 = Game.city.PLANE_SHOP
 	p.global_position = Vector3(ps.get_center().x, 0.2, ps.position.y + 3.0)
 	await _wait(0.3)
-	Game.money = 100000
+	Game.money = 200000
+	Game.story.menu_key(1)
+	Game.story.menu_key(2)
 	Game.story.menu_key(0)
-	print("[life] bought a Trainer with a bay: bay=%s money=%d" % [es.bay, Game.money])
+	print("[life] bought a Tourer, a Sport and a Trainer with a bay: bay=%s money=%d" % [es.bay, Game.money])
 	p.global_position = Vector3(r.end.x - 4.0, 0.2, r.position.y + 5.0)
 	await _wait(0.3)
-	Game.story.menu_key(3)
+	Game.story.menu_key(2)
+	print("[life] 3 picks the next one: bay=%s" % [es.bay])
+	Game.story.menu_key(0)
 	await _wait(0.5)
 	var plane: Node3D = null
 	for v in get_tree().get_nodes_in_group("vehicle"):
@@ -534,7 +536,7 @@ func _hangar(p) -> void:
 	print("[life] parked at %s in the hangar=%s wrecked=%s health=%.0f" % [plane.global_position.snapped(Vector3.ONE * 0.1), Game.city.in_hangar(plane.global_position), plane.wrecked, plane.health])
 	p.global_position = Vector3(r.end.x - 4.0, 0.2, r.position.y + 5.0)
 	await _wait(0.2)
-	Game.story.menu_key(4)
+	Game.story.menu_key(1)
 	await _wait(0.2)
 	print("[life] stored it: bay=%s plane gone=%s" % [es.bay, not is_instance_valid(plane) or plane.is_queued_for_deletion()])
 	# Busted: the planes in the bay stay ours

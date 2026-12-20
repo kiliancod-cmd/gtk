@@ -31,11 +31,7 @@ const PAINTS := [["cherry red", Color(0.72, 0.08, 0.1)], ["midnight blue", Color
 
 const HANGAR_PRICE := 20000
 const BAY_SIZE := 4
-const PLANES := [   # name, paint scheme, price, engine power
-	["Trainer", 3, 18000, 0.9],
-	["Tourer", 1, 25000, 1.0],
-	["Sport", 2, 40000, 1.3],
-]
+const PLANES := Airplane.TYPES   # name, paint scheme, price, engine power, body, a word about it
 const DRUGS := [    # id, name, price, what it does, how long (s)
 	["green", "Green", 40, "heals you, slows you down a bit", 40.0],
 	["rush", "Rush", 150, "you run a lot faster", 60.0],
@@ -218,7 +214,7 @@ func hint() -> String:
 	if in_realty():
 		return "Cubeburg Realty: press 1 to 3 to buy (menu on the left)"
 	if in_plane_shop():
-		return "Cubeburg Aviation: press 1 to 3 to buy a plane (menu on the left)"
+		return "Cubeburg Aviation: press 1 to 5 to buy a plane (menu on the left)"
 	if garage_at() >= 0 and Game.player.vehicle == null:
 		return "Your garage: %s (menu on the left)" % ("3 to 5 takes a car out" if garage.size() > 0 else "drive a car up here to keep it")
 	var d := dealer_near()
@@ -352,7 +348,7 @@ func _plane_menu() -> String:
 	var lines: Array = ["CUBEBURG AVIATION", ""]
 	for k in PLANES.size():
 		var pl: Array = PLANES[k]
-		lines.append("%d  %s   $%s%s" % [k + 1, pl[0], Game.hud._commas(pl[2]), "   (faster)" if pl[3] > 1.0 else ("   (gentle)" if pl[3] < 1.0 else "")])
+		lines.append("%d  %s   $%s%s" % [k + 1, pl[0], Game.hud._commas(pl[2]), ("   (%s)" % pl[5]) if pl[5] != "" else ""])
 	lines.append("")
 	if hangar and bay.size() < BAY_SIZE:
 		lines.append("Delivered to your bay in the private hangar")
@@ -399,11 +395,8 @@ func buy_plane(k: int) -> Node3D:
 
 
 func _spawn_plane(t: int, at: Vector3, yaw: float) -> Node3D:
-	var pl: Array = PLANES[t]
 	var v := Airplane.new()
-	v.scheme = pl[1]
-	v.model_name = pl[0]
-	v.boost = pl[3]
+	v.set_type(t)
 	v.position = at
 	v.rotation.y = yaw
 	Game.world.add_child(v)
@@ -586,12 +579,13 @@ func _hangar_menu() -> String:
 		lines.append("     room for %d planes of your own," % BAY_SIZE)
 		lines.append("     safe even when the police take everything else")
 	else:
-		for k in PLANES.size():
-			var pl: Array = PLANES[k]
-			lines.append("%d  Buy a %s   $%s%s" % [k + 1, pl[0], Game.hud._commas(pl[2]), "   (faster)" if pl[3] > 1.0 else ""])
-		lines.append("4  Roll out a plane%s" % ("" if bay.is_empty() else ": the %s" % PLANES[bay[0]][0]))
-		lines.append("5  Put away the plane parked in here")
+		lines.append("1  Roll out a plane%s" % ("" if bay.is_empty() else ": the %s" % PLANES[bay[0]][0]))
+		lines.append("2  Put away the plane parked in here")
+		if bay.size() > 1:
+			lines.append("3  Pick another one to roll out (next: the %s)" % PLANES[bay[1]][0])
 		lines.append("")
+		lines.append("Buy planes at Cubeburg Aviation by the entrance:")
+		lines.append("they're delivered straight to your bay.")
 		var names: Array = []
 		for t in bay:
 			names.append(PLANES[t][0])
@@ -611,25 +605,16 @@ func _hangar_key(k: int) -> void:
 		Game.money -= HANGAR_PRICE
 		hangar = true
 		Sfx.play_ui("cash")
-		Game.say("You rent a bay in the private hangar. Buy planes here (1 to 3) and keep them safe.")
+		Game.say("You rent a bay in the private hangar. Planes you buy at Cubeburg Aviation, by the entrance, come straight here.")
 		return
-	if k < PLANES.size():
-		if bay.size() >= BAY_SIZE:
-			Game.say("Your bay is full (%d planes)" % BAY_SIZE)
-			return
-		var pl: Array = PLANES[k]
-		if Game.money < pl[2]:
-			Game.say("The %s costs $%s" % [pl[0], Game.hud._commas(pl[2])])
-			Sfx.play_ui("click")
-			return
-		Game.money -= pl[2]
-		bay.append(k)
-		Sfx.play_ui("cash")
-		Game.say("A new %s is waiting in your bay. Press 4 to roll it out." % pl[0])
-	elif k == 3:
+	if k == 0:
 		roll_out()
-	elif k == 4:
+	elif k == 1:
 		store()
+	elif k == 2 and bay.size() > 1:
+		bay.append(bay.pop_front())
+		Sfx.play_ui("click")
+		Game.say("Next out: the %s" % PLANES[bay[0]][0])
 
 
 # ---------------------------------------------------------------- the hideout garage
@@ -784,7 +769,7 @@ func _spot() -> Vector3:
 
 func roll_out() -> Node3D:
 	if bay.is_empty():
-		Game.say("There are no planes in your bay. Buy one first (1 to 3).")
+		Game.say("There are no planes in your bay. Buy one at Cubeburg Aviation, by the entrance.")
 		return null
 	for v in get_tree().get_nodes_in_group("vehicle"):
 		if not v.wrecked and v.global_position.distance_to(_spot()) < 9.0:

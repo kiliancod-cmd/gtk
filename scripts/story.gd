@@ -251,7 +251,7 @@ func hint() -> String:
 	if in_gun_shop():
 		return "Press 1 to 5 to buy"
 	if estate.in_hangar():
-		return "Private hangar: press 1 to 5 (menu on the left)"
+		return "Private hangar: press 1 to 3 (menu on the left)"
 	var e: String = estate.hint()
 	if e != "":
 		return e
