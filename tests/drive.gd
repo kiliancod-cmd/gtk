@@ -7,9 +7,10 @@ func _ready():
 	add_child(main)
 	await get_tree().create_timer(0.5).timeout
 	var p = Game.player
-	for kind in ["car", "police", "sports"]:
-		var c = main._spawn_car(Game.city.intersection(Vector2i(1, 1)) + Vector3(-3, 0.3, -20), "none", kind == "police", kind == "sports")
+	for kind in ["car", "police", "sports", "hyper"]:
+		var c = main._spawn_car(Game.city.intersection(Vector2i(1, 1)) + Vector3(-3, 0.3, -20), "none", kind == "police", kind == "sports" or kind == "hyper", null, 2 if kind == "hyper" else (0 if kind == "sports" else -1))
 		if kind == "car": c.style = 0
+		c.set_meta("keep", true)     # (the traffic would clear it away: we're still far off from the last run)
 		c.rotation.y = PI
 		var cid: int = c.get_instance_id()   # face +z: the road along x = 40 runs to z = 480
 		for v in get_tree().get_nodes_in_group("vehicle"):

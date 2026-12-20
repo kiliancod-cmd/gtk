@@ -19,12 +19,14 @@ const SPORTS_COLORS := [Color(0.9, 0.06, 0.06), Color(1.0, 0.78, 0.0), Color(1.0
 const SPECS := {
 	"car": {"idle": 800.0, "red": 6200.0, "gears": [7.5, 12.5, 17.5, 22.5, 27.5], "a0": 6.0, "drag": 0.0007,
 		"brake": 8.5, "grip": 7.5, "shift": 0.38, "steer": 0.6},
-	"police": {"idle": 800.0, "red": 6500.0, "gears": [9.0, 15.0, 21.0, 27.0, 33.5], "a0": 6.6, "drag": 0.0006,
-		"brake": 9.0, "grip": 8.2, "shift": 0.3, "steer": 0.6},
+	"police": {"idle": 800.0, "red": 6500.0, "gears": [9.5, 16.0, 22.5, 29.0, 36.0], "a0": 7.3, "drag": 0.00055,
+		"brake": 9.6, "grip": 9.0, "shift": 0.28, "steer": 0.6},
 	"van": {"idle": 700.0, "red": 5200.0, "gears": [7.0, 12.0, 17.0, 22.5, 28.0], "a0": 4.8, "drag": 0.0011,
 		"brake": 7.5, "grip": 6.9, "shift": 0.42, "steer": 0.62},
 	"sports": {"idle": 950.0, "red": 7800.0, "gears": [11.0, 17.5, 24.0, 30.5, 37.0, 43.5], "a0": 10.0, "drag": 0.0005,
 		"brake": 10.5, "grip": 9.6, "shift": 0.16, "steer": 0.55},
+	"hyper": {"idle": 1000.0, "red": 8600.0, "gears": [12.5, 20.0, 27.5, 35.0, 42.5, 50.5, 59.0], "a0": 13.0, "drag": 0.00042,
+		"brake": 12.0, "grip": 10.8, "shift": 0.09, "steer": 0.53},
 }
 
 var police := false
@@ -101,7 +103,7 @@ func _ready() -> void:
 		paint = Color(0.07, 0.09, 0.16) if style == Model.SWAT else (Color(0.11, 0.11, 0.12) if style == Model.UNMARKED else Color(0.95, 0.95, 0.97))
 	elif style == Model.CASH_VAN:
 		paint = Color(0.3, 0.34, 0.31)
-	spec = SPECS["van" if van else ("sports" if sports or style == Model.UNMARKED else ("police" if police else "car"))]
+	spec = SPECS["van" if van else ("hyper" if sports and style == Model.HYPER else ("sports" if sports or style == Model.UNMARKED else ("police" if police else "car")))]
 	if van:
 		health = 300.0 if style == Model.SWAT else 450.0
 	var g: Array = spec.gears
@@ -155,7 +157,7 @@ func is_car() -> bool:
 
 func kind_name() -> String:
 	if sports:
-		return ["Supercar", "Muscle car"][style % 2]
+		return "Hypercar" if style == Model.HYPER else ["Supercar", "Muscle car"][style % 2]
 	if style == Model.SWAT:
 		return "SWAT van"
 	if style == Model.UNMARKED:

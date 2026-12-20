@@ -44,6 +44,14 @@ const PROPERTIES := [
 	["Downtown Loft", Vector2i(5, 4), 15000],
 	["Hillside Villa", Vector2i(0, 10), 45000],
 ]
+const COUNTRY_Z := -430.0          # Cubeburg Hills runs from the city's north wall up to here
+const COUNTRY_GATES := [200.0, 440.0]   # where the country road goes through the north wall (x)
+const FARM := Vector3(150.0, 0, -250.0)       # Miller's Farm (the barn)
+const WINDMILL := Vector3(345.0, 0, -205.0)
+const POND := Vector3(255.0, 0, -205.0)
+const RANCH := Vector3(-120.0, 0, -296.0)     # Hilltop Ranch (a hypercar in the drive)
+const COUNTRY_SPOTS := [["Miller's Farm", FARM, 85.0], ["the old windmill", WINDMILL, 15.0], ["Duck Pond", POND, 22.0], ["Hilltop Ranch", RANCH, 30.0]]
+const TRACKS := [[Vector3(112.0, 0, -140.0), Vector3(142.0, 0, -224.0)], [Vector3(-36.0, 0, -296.0), Vector3(-104.0, 0, -292.0)]]
 const BASE_Z := CITY + 50.0       # the air base runs from here to BASE_Z + BASE_D
 const BASE_D := 230.0
 const GATE_X := 240.0             # where the road from the city enters the base
@@ -97,6 +105,11 @@ var dealer_posts: Array = []       # [position, yaw] of the street drug dealers
 var landmarks: Array = []          # {kind, pos, name}: what the maps show
 var seats: Array = []              # {p, yaw, h, lie}: benches, chairs, sofas and beds you can use
 var _seat_grid := {}               # the same seats, by 16 m square
+var country_road := PackedVector3Array()   # the winding country road's centre line
+var ranch_car: Array = []          # [position, yaw] of the hypercar at Hilltop Ranch
+var _hills: Array = []             # [centre, radius]
+var _road_cells := {}              # 4 m squares near the country road
+var _rotor: Node3D                 # the windmill's sails
 
 
 func generate(seed_value: int) -> void:
@@ -119,6 +132,7 @@ func generate(seed_value: int) -> void:
 	_dealer_stash()
 	_jail()
 	_dealer_posts()
+	_country()
 	_mesh_buildings()
 	_landmarks()
 	_build_decor()
@@ -250,7 +264,14 @@ func _ground() -> void:
 	_solid(Vector3(w, 1, d), Vector3(cx, -0.5, cz), Color(0.2, 0.2, 0.22))
 	# Low concrete walls around the edge so cars don't drive off the world
 	var c := Color(0.6, 0.6, 0.58)
-	_solid(Vector3(w, 2, 1), Vector3(cx, 1, -50), c)
+	# (the north wall has two gaps where the country road comes through)
+	var edges: Array = [WEST]
+	for gx in COUNTRY_GATES:
+		edges.append(gx - 8.0)
+		edges.append(gx + 8.0)
+	edges.append(x1)
+	for k in range(0, edges.size(), 2):
+		_solid(Vector3(edges[k + 1] - edges[k], 2, 1), Vector3((edges[k] + edges[k + 1]) * 0.5, 1, -50), c)
 	_solid(Vector3(w, 2, 1), Vector3(cx, 1, z1), c)
 	_solid(Vector3(1, 2, d), Vector3(WEST, 1, cz), c)
 	_solid(Vector3(1, 2, d), Vector3(x1, 1, cz), c)
@@ -671,8 +692,10 @@ func _park(center: Vector3, w: float) -> void:
 		if rng.randf() < 0.6:
 			var fc: Color = FLOWERS[rng.randi() % FLOWERS.size()]
 			_deco(Vector3(2.2, 0.3, 1.2), qc + Vector3(rng.randf_range(-2, 2), 0.15, rng.randf_range(-2, 2)), fc)
+	# Benches beside the paths, facing them
 	for s in [Vector3(-2.2, 0, 4), Vector3(2.2, 0, -4), Vector3(4, 0, 2.2), Vector3(-4, 0, -2.2)]:
-		_bench(center + s, 0.0 if absf(s.x) > absf(s.z) else PI / 2)
+		var to_path := Vector3(0, 0, -signf(s.z)) if absf(s.x) > absf(s.z) else Vector3(-signf(s.x), 0, 0)
+		_bench(center + s, _facing(to_path))
 
 
 func _plaza(center: Vector3, w: float) -> void:
@@ -694,7 +717,7 @@ func _plaza(center: Vector3, w: float) -> void:
 		var c: Vector3 = center + q * 8.5
 		_deco(Vector3(2.6, 0.6, 2.6), c + Vector3(0, 0.3, 0), Color(0.55, 0.5, 0.45))
 		_tree(c + Vector3(0, 0.5, 0))
-		_bench(center + q * Vector3(5.5, 0, 0) + Vector3(0, 0, q.z * 7.0), 0.0)
+		_bench(center + q * Vector3(5.5, 0, 0) + Vector3(0, 0, q.z * 7.0), _facing(Vector3(0, 0, -q.z)))
 	for i in 6:
 		var fc: Color = FLOWERS[rng.randi() % FLOWERS.size()]
 		var a := TAU * i / 6.0
@@ -733,6 +756,12 @@ func _trunk(size: Vector3, pos: Vector3, c: Color, solid: bool) -> void:
 		_deco(size, pos, c)
 
 
+## The yaw for a bench (or chair) whose sitter looks along dir.
+static func _facing(dir: Vector3) -> float:
+	return atan2(-dir.x, -dir.z)
+
+
+## A bench facing yaw (yaw 0: you sit looking towards -z; the back is on +z).
 func _bench(p: Vector3, yaw: float) -> void:
 	var wood := Color(0.55, 0.38, 0.22)
 	for s in [-0.45, 0.45]:
@@ -768,7 +797,7 @@ func _street_furniture(x0: float, z0: float, w: float, district: String) -> void
 				if r < 0.7:
 					_tree(p, false)
 			elif r < 0.25:
-				_bench(p, atan2(out.x, out.z))
+				_bench(p, _facing(out))     # looking out at the street
 			elif r < 0.45:
 				_deco(Vector3(0.5, 0.9, 0.5), p + Vector3(0, 0.45, 0), Color(0.2, 0.35, 0.25))
 				_deco(Vector3(0.56, 0.08, 0.56), p + Vector3(0, 0.92, 0), Color(0.15, 0.25, 0.18))
@@ -875,6 +904,8 @@ func blast_lamps(pos: Vector3, radius: float) -> void:
 
 
 func _process(delta: float) -> void:
+	if _rotor:
+		_rotor.rotation.z += delta * 0.5
 	if _lamp_anim.is_empty():
 		return
 	for k in range(_lamp_anim.size() - 1, -1, -1):
@@ -1139,6 +1170,7 @@ func _dealer(x0: float, z0: float, w: float) -> void:
 		[Vector3(x0 + 16.0, 0.3, z0 + 21.5), PI, false, 2, 3200],
 		[Vector3(x0 + 22.0, 0.3, z0 + 21.5), PI, false, 0, 2200],
 		[Vector3(x0 + 21.0, 0.3, z0 + 7.0), -PI / 2, false, 1, 1600],
+		[Vector3(x0 + 28.0, 0.3, z0 + 21.5), PI, true, 2, 48000],      # the hypercar
 	]
 
 
@@ -1190,6 +1222,11 @@ func lobby_side(p: Vector3) -> String:
 
 ## A street address for the police radio: "Oak Ave & 5th St".
 func place_name(p: Vector3) -> String:
+	if p.z < -50.0:
+		for s in COUNTRY_SPOTS:
+			if Vector2(p.x - s[1].x, p.z - s[1].z).length() < s[2] + 15.0:
+				return s[0]
+		return "Cubeburg Hills"
 	if p.x < -50.0:
 		return "Cubeburg State Prison" if p.x < PRISON.x + 50.0 else "the prison road"
 	if p.z > BASE_Z - 4.0:
@@ -1290,6 +1327,396 @@ func _sign(text: String, p: Vector3, yaw: float, size := 90, c := Color(1, 0.95,
 	l.rotation.y = yaw
 	add_child(l)
 	return l
+
+
+# ---------------------------------------------------------------- the countryside
+
+## Cubeburg Hills, north of the city: one winding country road that leaves
+## the city on Maple Ave, loops through farmland, woods and hills, and comes
+## back in on Willow Ave. Along it: Miller's Farm (barn, silo, fields, cows),
+## an old windmill, a duck pond, and Hilltop Ranch, where a rich man keeps a
+## hypercar in the drive.
+func _country() -> void:
+	var z1 := COUNTRY_Z
+	var x0 := WEST
+	var x1 := CITY + 200.0
+	var depth := -50.0 - z1
+	var cz := (z1 - 50.0) * 0.5
+	var cx := (x0 + x1) * 0.5
+	# Ground, grass, and a wall round the edge (mostly hidden behind hills)
+	_solid(Vector3(x1 - x0, 1, depth), Vector3(cx, -0.5, cz), Color(0.2, 0.2, 0.22))
+	_deco(Vector3(x1 - x0, 0.02, depth), Vector3(cx, 0.01, cz), Color(0.38, 0.58, 0.3))
+	var c := Color(0.6, 0.6, 0.58)
+	_solid(Vector3(x1 - x0, 2, 1), Vector3(cx, 1, z1), c)
+	_solid(Vector3(1, 2, depth), Vector3(x0, 1, cz), c)
+	_solid(Vector3(1, 2, depth), Vector3(x1, 1, cz), c)
+	for k in 26:
+		var s := Vector3(rng.randf_range(30, 90), 0.02, rng.randf_range(30, 90))
+		_deco(s, Vector3(rng.randf_range(x0 + 40, x1 - 40), 0.012, rng.randf_range(z1 + 40, -90)), Color(0.34, 0.54 + rng.randf() * 0.06, 0.27))
+	_country_road()
+	_farm(FARM)
+	_windmill(WINDMILL)
+	_pond(POND)
+	_ranch(RANCH)
+	# Hills all round the edge, and a few inside
+	var hills: Array = []
+	var x := x0 + 20.0
+	while x < x1:
+		hills.append([Vector3(x + rng.randf_range(-10, 10), 0, z1 + rng.randf_range(5, 20)), rng.randf_range(32, 48)])
+		x += rng.randf_range(55, 75)
+	var z := -110.0
+	while z > z1 + 30.0:
+		hills.append([Vector3(x0 + rng.randf_range(10, 25), 0, z), rng.randf_range(28, 42)])
+		hills.append([Vector3(x1 - rng.randf_range(10, 25), 0, z), rng.randf_range(28, 42)])
+		z -= rng.randf_range(55, 75)
+	hills.append([Vector3(510, 0, -265), 30.0])
+	hills.append([Vector3(420, 0, -250), 30.0])
+	hills.append([Vector3(-120, 0, -170), 30.0])
+	for h in hills:
+		if _road_dist(h[0]) > h[1] + 9.0 and not _near_country_spot(h[0], h[1] + 6.0):
+			_hill(h[0], h[1])
+	# Woods
+	var trees := 0
+	var tries := 0
+	while trees < 230 and tries < 3000:
+		tries += 1
+		var p := Vector3(rng.randf_range(x0 + 15, x1 - 15), 0, rng.randf_range(z1 + 15, -62))
+		if _near_road(p) or _near_country_spot(p, 6.0) or _on_hill(p):
+			continue
+		# clumps: mostly near another tree
+		_tree(p)
+		trees += 1
+		for k in rng.randi_range(0, 4):
+			var q := p + Vector3(rng.randf_range(-9, 9), 0, rng.randf_range(-9, 9))
+			if not _near_road(q) and not _near_country_spot(q, 6.0) and not _on_hill(q):
+				_tree(q)
+				trees += 1
+	# Welcome signs at both ends
+	for gx in COUNTRY_GATES:
+		var at := Vector3(gx + 9.0, 0, -58.0)
+		_solid(Vector3(0.3, 2.6, 0.3), at + Vector3(-2.2, 1.3, 0), Color(0.4, 0.3, 0.2))
+		_solid(Vector3(0.3, 2.6, 0.3), at + Vector3(2.2, 1.3, 0), Color(0.4, 0.3, 0.2))
+		_deco(Vector3(5.6, 1.6, 0.15), at + Vector3(0, 2.6, 0), Color(0.2, 0.38, 0.22))
+		_sign("CUBEBURG HILLS", at + Vector3(0, 2.75, 0.09), 0.0, 70, Color(1, 0.95, 0.8), 0.012)
+		_sign("drive carefully", at + Vector3(0, 2.2, 0.09), 0.0, 40, Color(0.9, 0.9, 0.85), 0.012)
+
+
+## The road's centre line: a smooth curve through these points (x, z).
+const COUNTRY_PATH := [Vector2(200, -6), Vector2(200, -60), Vector2(182, -104), Vector2(132, -134), Vector2(70, -146),
+	Vector2(14, -170), Vector2(-24, -214), Vector2(-40, -268), Vector2(-16, -324), Vector2(44, -360), Vector2(124, -374),
+	Vector2(200, -352), Vector2(254, -306), Vector2(310, -286), Vector2(370, -310), Vector2(420, -354), Vector2(490, -374),
+	Vector2(560, -350), Vector2(606, -300), Vector2(612, -236), Vector2(576, -186), Vector2(510, -160), Vector2(462, -130),
+	Vector2(440, -90), Vector2(440, -50), Vector2(440, -6)]
+
+
+func _country_road() -> void:
+	var pts: Array = COUNTRY_PATH
+	country_road = PackedVector3Array()
+	for i in pts.size() - 1:
+		var p0: Vector2 = pts[maxi(i - 1, 0)]
+		var p1: Vector2 = pts[i]
+		var p2: Vector2 = pts[i + 1]
+		var p3: Vector2 = pts[mini(i + 2, pts.size() - 1)]
+		var n := maxi(2, ceili(p1.distance_to(p2) / 2.5))
+		for k in n:
+			var t := float(k) / n
+			var t2 := t * t
+			var t3 := t2 * t
+			var q := 0.5 * ((2.0 * p1) + (p2 - p0) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t3)
+			country_road.append(Vector3(q.x, 0, q.y))
+	var last: Vector2 = pts[pts.size() - 1]
+	country_road.append(Vector3(last.x, 0, last.y))
+	var asphalt := Color(0.25, 0.25, 0.27)
+	var gravel := Color(0.48, 0.44, 0.37)
+	var white := Color(0.9, 0.9, 0.88)
+	var yellow := Color(0.95, 0.8, 0.2)
+	var along := 0.0
+	var next_post := 10.0
+	for i in country_road.size() - 1:
+		var a := country_road[i]
+		var b := country_road[i + 1]
+		var d := b - a
+		var len := d.length()
+		var yaw := atan2(d.x, d.z)
+		var mid := (a + b) * 0.5
+		var side := Vector3(d.z, 0, -d.x) / len
+		_deco(Vector3(13.0, 0.03, len + 0.8), mid + Vector3(0, 0.02, 0), gravel, false, yaw)
+		_deco(Vector3(10.0, 0.03, len + 0.6), mid + Vector3(0, 0.035, 0), asphalt, false, yaw)
+		for s in [-1.0, 1.0]:
+			_deco(Vector3(0.2, 0.02, len + 0.3), mid + side * s * 4.6 + Vector3(0, 0.055, 0), white, false, yaw)
+		# Dashed yellow line down the middle
+		if int(along / 3.0) % 2 == 0:
+			_deco(Vector3(0.22, 0.02, len), mid + Vector3(0, 0.056, 0), yellow, false, yaw)
+		# Little white posts with orange reflectors along both sides
+		if along >= next_post and a.z < -64.0:
+			next_post += 22.0
+			for s in [-1.0, 1.0]:
+				var pp: Vector3 = a + side * s * 7.2
+				_deco(Vector3(0.16, 0.9, 0.16), pp + Vector3(0, 0.45, 0), Color(0.92, 0.92, 0.9))
+				_deco(Vector3(0.17, 0.12, 0.17), pp + Vector3(0, 0.78, 0), Color(1.0, 0.55, 0.1), true)
+		along += len
+	for p in country_road:
+		_stamp_road(p)
+	# Gravel tracks to the farm and the ranch
+	for t in TRACKS:
+		var a: Vector3 = t[0]
+		var b: Vector3 = t[1]
+		var d := b - a
+		_deco(Vector3(6.0, 0.03, d.length()), (a + b) * 0.5 + Vector3(0, 0.03, 0), Color(0.5, 0.45, 0.36), false, atan2(d.x, d.z))
+		var n := ceili(d.length() / 3.0)
+		for k in n + 1:
+			_stamp_road(a + d * (float(k) / n))
+
+
+## Marks the 4 m squares within about 10 m of the road (no trees there).
+func _stamp_road(p: Vector3) -> void:
+	var cx := floori(p.x / 4.0)
+	var cz := floori(p.z / 4.0)
+	for dx in range(-3, 4):
+		for dz in range(-3, 4):
+			var c := Vector2((cx + dx + 0.5) * 4.0, (cz + dz + 0.5) * 4.0)
+			if c.distance_to(Vector2(p.x, p.z)) < 10.5:
+				_road_cells[Vector2i(cx + dx, cz + dz)] = true
+
+
+func _near_road(p: Vector3) -> bool:
+	return _road_cells.has(Vector2i(floori(p.x / 4.0), floori(p.z / 4.0)))
+
+
+## How far p is from the country road's centre line (flat).
+func _road_dist(p: Vector3) -> float:
+	var best := INF
+	var q := Vector2(p.x, p.z)
+	for i in range(0, country_road.size() - 1):
+		var a := Vector2(country_road[i].x, country_road[i].z)
+		var b := Vector2(country_road[i + 1].x, country_road[i + 1].z)
+		best = minf(best, Geometry2D.get_closest_point_to_segment(q, a, b).distance_to(q))
+	# and the farm and ranch tracks
+	for t in TRACKS:
+		var a2 := Vector2(t[0].x, t[0].z)
+		var b2 := Vector2(t[1].x, t[1].z)
+		best = minf(best, Geometry2D.get_closest_point_to_segment(q, a2, b2).distance_to(q) + 3.0)
+	return best
+
+
+func _near_country_spot(p: Vector3, margin: float) -> bool:
+	for s in COUNTRY_SPOTS:
+		if Vector2(p.x - s[1].x, p.z - s[1].z).length() < s[2] + margin:
+			return true
+	return false
+
+
+func _on_hill(p: Vector3) -> bool:
+	for h in _hills:
+		if Vector2(p.x - h[0].x, p.z - h[0].z).length() < h[1] + 3.0:
+			return true
+	return false
+
+
+## A blocky hill: grassy terraces, each smaller than the one below.
+func _hill(at: Vector3, r: float) -> void:
+	_hills.append([at, r])
+	var steps := rng.randi_range(4, 7)
+	var y := 0.0
+	var off := Vector2.ZERO
+	for k in steps:
+		var f := 1.0 - float(k) / steps
+		var h := rng.randf_range(1.6, 2.6)
+		var sx := r * 2.0 * f * rng.randf_range(0.85, 1.0)
+		var sz := r * 2.0 * f * rng.randf_range(0.7, 0.95)
+		var g := Color(0.3, 0.5 + k * 0.025, 0.26).lerp(Color(0.5, 0.48, 0.4), 0.35 if k == steps - 1 and steps > 5 else 0.0)
+		_solid(Vector3(sx, h, sz), at + Vector3(off.x, y + h * 0.5, off.y), g)
+		y += h
+		off += Vector2(rng.randf_range(-2.0, 2.0), rng.randf_range(-2.0, 2.0))
+		if k == steps - 2 and rng.randf() < 0.5:
+			_tree(at + Vector3(off.x, y, off.y), true)
+
+
+## Miller's Farm: a red barn and a silo, the farmhouse, fields, a paddock with cows.
+func _farm(f: Vector3) -> void:
+	var red := Color(0.62, 0.16, 0.12)
+	var white := Color(0.93, 0.91, 0.86)
+	var roof := Color(0.3, 0.3, 0.33)
+	# Barn, its big doors facing the yard (south)
+	_solid(Vector3(14, 7, 20), f + Vector3(0, 3.5, 0), red)
+	for k in 4:
+		_deco(Vector3(15.0 - k * 4.0, 1.2, 21), f + Vector3(0, 7.6 + k * 1.2, 0), roof)
+	_deco(Vector3(6.4, 5.8, 0.12), f + Vector3(0, 2.9, 10.04), white)
+	_deco(Vector3(5.8, 5.4, 0.14), f + Vector3(0, 2.8, 10.06), red.darkened(0.25))
+	_deco(Vector3(7.8, 0.3, 0.16), f + Vector3(0, 2.8, 10.1), white, false, 0.0)
+	_deco(Vector3(2.4, 1.6, 0.12), f + Vector3(0, 7.8, 10.04), white)
+	# Silo
+	var s := f + Vector3(11.0, 0, -5.0)
+	_solid(Vector3(4.6, 15, 4.6), s + Vector3(0, 7.5, 0), Color(0.75, 0.76, 0.78))
+	_deco(Vector3(4.6, 15, 4.6), s + Vector3(0, 7.5, 0), Color(0.72, 0.73, 0.75), false, PI / 4)
+	for k in 3:
+		_deco(Vector3(4.7, 0.25, 4.7), s + Vector3(0, 3.0 + k * 4.5, 0), Color(0.55, 0.56, 0.58))
+	_deco(Vector3(3.6, 1.0, 3.6), s + Vector3(0, 15.5, 0), Color(0.6, 0.62, 0.65), false, PI / 8)
+	_deco(Vector3(2.0, 0.8, 2.0), s + Vector3(0, 16.4, 0), Color(0.6, 0.62, 0.65))
+	# Farmhouse with a porch
+	var h := f + Vector3(-27.0, 0, 6.0)
+	_solid(Vector3(11, 5, 8), h + Vector3(0, 2.5, 0), white)
+	for k in 3:
+		_deco(Vector3(12.0 - k * 3.5, 1.0, 9.0), h + Vector3(0, 5.5 + k, 0), Color(0.55, 0.22, 0.18))
+	_deco(Vector3(1.0, 2.6, 1.0), h + Vector3(3.0, 7.0, -1.5), Color(0.5, 0.35, 0.3))
+	_deco(Vector3(1.3, 2.2, 0.1), h + Vector3(0, 1.1, 4.05), Color(0.35, 0.22, 0.15))
+	for wx in [-3.5, 3.5]:
+		_deco(Vector3(1.6, 1.4, 0.1), h + Vector3(wx, 2.6, 4.05), Color(0.25, 0.35, 0.5))
+	_deco(Vector3(11, 0.3, 3.0), h + Vector3(0, 0.15, 5.5), Color(0.55, 0.42, 0.3))
+	_deco(Vector3(11, 0.2, 3.2), h + Vector3(0, 3.0, 5.6), Color(0.55, 0.22, 0.18))
+	for px in [-5.2, 5.2]:
+		_deco(Vector3(0.2, 2.9, 0.2), h + Vector3(px, 1.45, 6.9), white)
+	_bench(h + Vector3(-2.6, 0, 7.8), _facing(Vector3(0, 0, 1)))
+	# Yard, hay bales, a water trough
+	_deco(Vector3(48, 0.03, 18), f + Vector3(-10, 0.025, 19), Color(0.5, 0.45, 0.36))
+	for k in 7:
+		var b := f + Vector3(-12.0 + (k % 4) * 1.8, 0.8 + (k / 4) * 1.6, -14.0 + (k / 4) * 0.4)
+		_solid(Vector3(1.6, 1.6, 1.6), b, Color(0.85, 0.74, 0.36))
+	_solid(Vector3(3.0, 0.8, 1.0), f + Vector3(-16.0, 0.4, 14.0), Color(0.5, 0.5, 0.52))
+	_deco(Vector3(2.7, 0.05, 0.7), f + Vector3(-16.0, 0.78, 14.0), Color(0.3, 0.45, 0.6))
+	# Fields: rows of crops, wheat and dug soil
+	var fields := [[Rect2(f.x + 22, f.z - 40, 50, 34), 0], [Rect2(f.x + 22, f.z + 2, 50, 26), 1],
+		[Rect2(f.x - 70, f.z - 44, 36, 40), 2], [Rect2(f.x - 26, f.z - 48, 18, 30), 0]]
+	for fl in fields:
+		var r: Rect2 = fl[0]
+		var kind: int = fl[1]
+		var ctr := Vector3(r.get_center().x, 0, r.get_center().y)
+		_deco(Vector3(r.size.x, 0.04, r.size.y), ctr + Vector3(0, 0.025, 0), Color(0.42, 0.3, 0.2))
+		var rx := r.position.x + 1.5
+		while rx < r.end.x - 1.0:
+			match kind:
+				0:
+					_deco(Vector3(0.9, 0.45, r.size.y - 2.0), Vector3(rx, 0.24, ctr.z), Color(0.33, 0.55, 0.2))
+				1:
+					_deco(Vector3(1.4, 1.0, r.size.y - 2.0), Vector3(rx, 0.5, ctr.z), Color(0.86, 0.74, 0.34))
+				_:
+					_deco(Vector3(0.7, 0.12, r.size.y - 2.0), Vector3(rx, 0.08, ctr.z), Color(0.34, 0.24, 0.16))
+			rx += 2.2 if kind != 1 else 1.6
+	# Paddock with a fence and some cows
+	var pad := Rect2(f.x - 70, f.z + 2, 34, 26)
+	_fence(pad, Color(0.85, 0.82, 0.75))
+	for k in 6:
+		_cow(Vector3(pad.position.x + 5 + rng.randf() * (pad.size.x - 10), 0, pad.position.y + 5 + rng.randf() * (pad.size.y - 10)), rng.randf() * TAU)
+	_sign("MILLER'S FARM", f + Vector3(0, 6.2, 10.2), 0.0, 80, Color(1, 0.97, 0.88), 0.014)
+
+
+## A wooden fence round r (x, z) with a gap on the south side.
+func _fence(r: Rect2, c: Color) -> void:
+	var gap := 4.0
+	var mx := r.get_center().x
+	var runs := [[Vector2(r.position.x, r.position.y), Vector2(r.end.x, r.position.y)],
+		[Vector2(r.position.x, r.position.y), Vector2(r.position.x, r.end.y)],
+		[Vector2(r.end.x, r.position.y), Vector2(r.end.x, r.end.y)],
+		[Vector2(r.position.x, r.end.y), Vector2(mx - gap / 2, r.end.y)],
+		[Vector2(mx + gap / 2, r.end.y), Vector2(r.end.x, r.end.y)]]
+	for run in runs:
+		var a: Vector2 = run[0]
+		var b: Vector2 = run[1]
+		var d := b - a
+		var len := d.length()
+		var ctr := Vector3((a.x + b.x) * 0.5, 0, (a.y + b.y) * 0.5)
+		var along_x := absf(d.x) > absf(d.y)
+		_collider(Vector3(len if along_x else 0.3, 1.3, 0.3 if along_x else len), ctr + Vector3(0, 0.65, 0))
+		for y in [0.55, 1.05]:
+			_deco(Vector3(len if along_x else 0.1, 0.12, 0.1 if along_x else len), ctr + Vector3(0, y, 0), c)
+		var n := maxi(1, int(len / 3.0))
+		for k in n + 1:
+			var p := a + d * (float(k) / n)
+			_deco(Vector3(0.18, 1.3, 0.18), Vector3(p.x, 0.65, p.y), c.darkened(0.15))
+
+
+func _cow(p: Vector3, yaw: float) -> void:
+	var white := Color(0.95, 0.94, 0.9)
+	var black := Color(0.1, 0.1, 0.1)
+	var fwd := Vector3(sin(yaw), 0, cos(yaw))
+	var side := Vector3(fwd.z, 0, -fwd.x)
+	_collider(Vector3(1.2, 1.4, 1.2), p + Vector3(0, 0.7, 0))
+	_deco(Vector3(1.0, 0.8, 2.0), p + Vector3(0, 1.1, 0), white, false, yaw)
+	_deco(Vector3(1.02, 0.5, 0.7), p + fwd * 0.3 + Vector3(0, 1.2, 0) + side * 0.05, black, false, yaw)
+	_deco(Vector3(0.6, 0.6, 0.7), p + fwd * 1.25 + Vector3(0, 1.35, 0), white, false, yaw)
+	_deco(Vector3(0.5, 0.3, 0.2), p + fwd * 1.62 + Vector3(0, 1.2, 0), Color(0.9, 0.6, 0.6), false, yaw)
+	for k in 4:
+		var o := fwd * (0.7 if k < 2 else -0.7) + side * (0.35 if k % 2 == 0 else -0.35)
+		_deco(Vector3(0.22, 0.75, 0.22), p + o + Vector3(0, 0.37, 0), white.darkened(0.1), false, yaw)
+
+
+## The old windmill, its sails turning slowly.
+func _windmill(w: Vector3) -> void:
+	var stone := Color(0.78, 0.74, 0.66)
+	for k in 5:
+		var s := 7.0 - k * 0.9
+		_solid(Vector3(s, 3.0, s), w + Vector3(0, 1.5 + k * 3.0, 0), stone if k % 2 == 0 else stone.darkened(0.06))
+	_deco(Vector3(3.6, 2.4, 4.4), w + Vector3(0, 16.2, 0), Color(0.35, 0.25, 0.2))
+	_deco(Vector3(2.4, 1.0, 3.4), w + Vector3(0, 17.8, 0), Color(0.35, 0.25, 0.2))
+	_deco(Vector3(1.4, 2.2, 0.1), w + Vector3(0, 1.1, 3.56), Color(0.35, 0.22, 0.15))
+	_rotor = Node3D.new()
+	_rotor.position = w + Vector3(0, 16.2, 2.5)
+	add_child(_rotor)
+	var hub := MeshInstance3D.new()
+	var hm := BoxMesh.new()
+	hm.size = Vector3(0.9, 0.9, 0.6)
+	hub.mesh = hm
+	hub.material_override = Game.mat(Color(0.3, 0.22, 0.17))
+	_rotor.add_child(hub)
+	for k in 4:
+		var arm := Node3D.new()
+		arm.rotation.z = k * PI / 2
+		_rotor.add_child(arm)
+		var spar := MeshInstance3D.new()
+		var sm := BoxMesh.new()
+		sm.size = Vector3(0.3, 8.0, 0.2)
+		spar.mesh = sm
+		spar.position = Vector3(0, 4.2, 0)
+		spar.material_override = Game.mat(Color(0.4, 0.3, 0.22))
+		arm.add_child(spar)
+		var sail := MeshInstance3D.new()
+		var cm := BoxMesh.new()
+		cm.size = Vector3(1.7, 6.0, 0.08)
+		sail.mesh = cm
+		sail.position = Vector3(1.0, 4.8, 0.05)
+		sail.material_override = Game.mat(Color(0.93, 0.9, 0.84))
+		arm.add_child(sail)
+
+
+func _pond(p: Vector3) -> void:
+	var water := Color(0.24, 0.42, 0.56)
+	_deco(Vector3(30, 0.04, 18), p + Vector3(0, 0.03, 0), water)
+	_deco(Vector3(20, 0.04, 26), p + Vector3(3, 0.03, 2), water)
+	_deco(Vector3(34, 0.03, 22), p + Vector3(1, 0.022, 1), Color(0.52, 0.48, 0.36))
+	for k in 18:
+		var a := rng.randf() * TAU
+		var q := p + Vector3(cos(a) * rng.randf_range(15, 17), 0, sin(a) * rng.randf_range(10, 13))
+		_deco(Vector3(0.12, rng.randf_range(0.8, 1.5), 0.12), q + Vector3(0, 0.6, 0), Color(0.35, 0.45, 0.2))
+	for k in 3:
+		var d := p + Vector3(rng.randf_range(-8, 8), 0.12, rng.randf_range(-5, 5))
+		_deco(Vector3(0.5, 0.3, 0.7), d, Color(0.95, 0.95, 0.9))
+		_deco(Vector3(0.25, 0.25, 0.25), d + Vector3(0, 0.25, -0.3), Color(0.15, 0.4, 0.2))
+	_bench(p + Vector3(0, 0, 14.0), _facing(Vector3(0, 0, -1)))
+
+
+## Hilltop Ranch: a sleek white house with a pool, and a hypercar in the drive.
+func _ranch(r: Vector3) -> void:
+	var white := Color(0.95, 0.95, 0.94)
+	_deco(Vector3(44, 0.03, 34), r + Vector3(0, 0.025, 0), Color(0.42, 0.62, 0.32))
+	_solid(Vector3(18, 4.0, 11), r + Vector3(-4, 2.0, -6), white)
+	_solid(Vector3(10, 3.4, 9), r + Vector3(4, 5.7, -7), white)
+	_deco(Vector3(20, 0.3, 13), r + Vector3(-4, 4.15, -6), Color(0.25, 0.25, 0.27))
+	_deco(Vector3(11, 0.3, 10), r + Vector3(4, 7.55, -7), Color(0.25, 0.25, 0.27))
+	_deco(Vector3(14, 2.4, 0.1), r + Vector3(-5, 1.7, -0.45), Color(0.25, 0.4, 0.55))
+	_deco(Vector3(8, 2.0, 0.1), r + Vector3(4, 5.6, -2.45), Color(0.25, 0.4, 0.55))
+	# Pool and loungers
+	_deco(Vector3(12, 0.06, 6), r + Vector3(-8, 0.04, 8), Color(0.85, 0.85, 0.82))
+	_deco(Vector3(10.6, 0.07, 4.6), r + Vector3(-8, 0.045, 8), Color(0.25, 0.65, 0.85))
+	for k in 2:
+		_deco(Vector3(0.8, 0.35, 2.0), r + Vector3(-12.0 + k * 1.4, 0.2, 13.0), white)
+	# Driveway, gate posts and the car's spot
+	_deco(Vector3(14, 0.04, 9), r + Vector3(10, 0.035, 4), Color(0.55, 0.53, 0.5))
+	for gz in [-1.0, 9.0]:
+		_solid(Vector3(0.8, 2.2, 0.8), r + Vector3(19.5, 1.1, gz), Color(0.8, 0.78, 0.74))
+	_sign("HILLTOP RANCH", r + Vector3(19.95, 2.5, 4.0), PI / 2, 60, Color(1, 0.92, 0.6), 0.012)
+	ranch_car = [r + Vector3(9.0, 0.3, 4.0), -PI / 2]
+	for k in 6:
+		_tree(r + Vector3(-20.0 + k * 7.0, 0, -18.0))
 
 
 # ---------------------------------------------------------------- the airfield's fence and entrance

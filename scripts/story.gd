@@ -16,7 +16,9 @@ extends Node
 ## A cop with no robber players around gets calls about AI criminals instead.
 ##
 ## Parked cars are locked: picking one is a little game (press F when the pin
-## is in the green), and a slip can set off the car alarm. If a police officer
+## is in the green), and a slip can set off the car alarm. Supercars and
+## muscle cars have much better locks (more presses, a smaller green zone, a
+## faster pin) and an alarm that goes off at the first slip, louder and longer. If a police officer
 ## sees a car being picked or carjacked, they come to arrest the thief.
 ## Soldiers guard the air base gate and open fire on convicts who won't leave.
 ## Booked convicts sit in an interrogation room for a while first (jail.gd);
@@ -270,7 +272,7 @@ func hint() -> String:
 		var price: int = v.get_meta("price")
 		return "E  buy this %s for $%s     F  %s" % [v.kind_name(), Game.hud._commas(price), "pick the lock" if _locked(v) else "steal it"]
 	if v and _locked(v):
-		return "It's locked.  F  pick the lock"
+		return ("It's a %s: a tough lock.  F  pick the lock" % v.kind_name().to_lower()) if v.sports else "It's locked.  F  pick the lock"
 	var h := _house_near()
 	if h >= 0:
 		if _house_cd.get(h, 0.0) > Game.now():
@@ -337,7 +339,7 @@ func seat_suspects() -> bool:
 func chop_price(v: Node3D) -> int:
 	if v == null or not v.has_meta("stolen") or v.has_method("is_plane") or v.has_method("is_tank"):
 		return 0
-	var base := 500 if v.get("police") else (1400 if v.get("sports") else 350)
+	var base := 500 if v.get("police") else ((3600 if v.get("style") == 2 else 1400) if v.get("sports") else 350)
 	var hp: float = clampf(float(v.get("health")) / 100.0, 0.3, 1.0)
 	return int(roundf(base * hp / 10.0)) * 10
 
@@ -456,9 +458,15 @@ func try_steal(v: Node3D) -> bool:
 	if not _locked(v):
 		return false
 	var good := Game.lockpick
-	pick = {"car": v, "hits": 0, "need": 2 if good else 3, "pos": 0.0, "dir": 1.0, "speed": 0.75,
-		"zone": randf_range(0.3, 0.85), "width": 0.2 if good else 0.13, "look_t": 0.0, "spotted": false, "alarm": false}
-	Game.say("It's locked. Press F each time the pin is in the green (%d times)." % pick.need)
+	var fancy: bool = v.sports
+	var hyper: bool = fancy and v.style == 2     # the best lock of all
+	pick = {"car": v, "hits": 0, "need": (2 if good else 3) + (1 if good and fancy else (2 if fancy else 0)) + (1 if hyper else 0), "pos": 0.0, "dir": 1.0,
+		"speed": 0.95 if fancy else 0.75, "zone": randf_range(0.3, 0.85),
+		"width": (0.2 if good else 0.13) * (0.6 if hyper else (0.7 if fancy else 1.0)), "look_t": 0.0, "spotted": false, "alarm": false, "fancy": fancy}
+	if fancy:
+		Game.say("A %s: a serious lock, and one slip sets off the alarm. Press F each time the pin is in the green (%d times)." % [v.kind_name(), pick.need])
+	else:
+		Game.say("It's locked. Press F each time the pin is in the green (%d times)." % pick.need)
 	return true
 
 
@@ -498,17 +506,20 @@ func _pick_press() -> void:
 			Game.player.enter_vehicle(v)
 			return
 		pick.zone = randf_range(0.12, 0.88)
-		pick.speed *= 1.3
+		pick.speed *= 1.35 if pick.fancy else 1.3
 		return
 	Sfx.play("click", v.global_position + Vector3.UP, -2.0, 0.6, 4.0)
-	if not pick.alarm and randf() < (0.2 if Game.lockpick else 0.35):
+	if not pick.alarm and (pick.fancy or randf() < (0.2 if Game.lockpick else 0.35)):
 		pick.alarm = true
 		var spot := Node3D.new()
 		v.add_child(spot)
 		spot.position = Vector3.UP
-		Sfx.loop(spot, "car_alarm", -1.0, 9.0)
-		get_tree().create_timer(12.0).timeout.connect(spot.queue_free)
-		Game.crime(1.0, "The pick slipped and the car alarm went off!", "Car alarm going off", v.global_position)
+		Sfx.loop(spot, "car_alarm", 3.0 if pick.fancy else -1.0, 9.0)
+		get_tree().create_timer(18.0 if pick.fancy else 12.0).timeout.connect(spot.queue_free)
+		if pick.fancy:
+			Game.crime(1.6, "The pick slipped: the %s's alarm is screaming!" % v.kind_name(), "Alarm on a %s" % v.kind_name().to_lower(), v.global_position)
+		else:
+			Game.crime(1.0, "The pick slipped and the car alarm went off!", "Car alarm going off", v.global_position)
 	else:
 		Game.say("The pick slipped")
 

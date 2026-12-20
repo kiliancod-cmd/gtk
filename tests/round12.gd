@@ -38,6 +38,12 @@ func _ready() -> void:
 		await _manhunt(p)
 	elif only == "garage":
 		await _garage(p)
+	elif only == "drugs":
+		await _drugs(p)
+	elif only == "locks":
+		await _sports_lock(p)
+	elif only == "country":
+		await _country(p)
 	elif only == "":
 		await _everything(p)
 	# Put the real rank back the way it was
@@ -59,6 +65,9 @@ func _everything(p) -> void:
 	await _manhunt(p)
 	await _day_night(p)
 	await _garage(p)
+	await _drugs(p)
+	await _sports_lock(p)
+	await _country(p)
 
 
 func _ranks(p) -> void:
@@ -490,9 +499,129 @@ func _day_night(p) -> void:
 	p.exit_vehicle()
 	await _wait(1.5)
 	await _street("119_rain", p)
+	sky.cover = 1.0
+	await _wait(0.3)
+	print("[r12] clouds: shown=%s, cover %.2f, %d blocks" % [sky._clouds.visible, sky.cover, sky._clouds.multimesh.instance_count])
+	Game.cam_rig.pitch = 0.35
+	await _wait(0.5)
+	await _shot("122_clouds")
+	Game.cam_rig.pitch = -0.08
 	sky.rain_target = 0.0
 	Game.wet = 0.0
 	Game.clock = 10.0
+
+
+# ---------------------------------------------------------------- the countryside
+
+func _country(p) -> void:
+	_robber(p)
+	var city = Game.city
+	var road: PackedVector3Array = city.country_road
+	var length := 0.0
+	for i in road.size() - 1:
+		length += road[i].distance_to(road[i + 1])
+	print("[r12] country road: %d m long, %d points; hills %d" % [int(length), road.size(), city._hills.size()])
+	for at in [Vector3(200, 0, -100), city.FARM, city.RANCH + Vector3(5, 0, 0), city.WINDMILL, Vector3(500, 0, -330)]:
+		print("[r12]   place name at %s: %s" % [at, city.place_name(at)])
+	# The hypercar waiting at the ranch
+	var hyper = null
+	for v in get_tree().get_nodes_in_group("vehicle"):
+		if v.has_method("is_car") and v.sports and v.style == 2:
+			print("[r12] %s at %s (%s), top speed about %d km/h" % [v.kind_name(), v.global_position.round(), city.place_name(v.global_position), int(v.max_speed * 3.6)])
+			if v.global_position.z < -50.0:
+				hyper = v
+	# Drive out of the city through the gap in the north wall
+	var car = main._spawn_car(Vector3(203.0, 0.3, 20.0), "none", false, true, null, 2)
+	car.rotation.y = 0.0     # nose to -z: north
+	car.set_meta("unlocked", true)
+	await _wait(0.5)
+	p.global_position = car.global_position + Vector3(2.5, 0.2, 0)
+	await _wait(0.2)
+	p._try_enter()
+	await _wait(0.3)
+	Input.action_press("forward")
+	await _wait(4.5)
+	Input.action_release("forward")
+	print("[r12] drove north from z=20 in the hypercar: now at z=%d, %d km/h, through the wall gap %s, in %s" % [int(car.global_position.z), int(car.speed * 3.6), car.global_position.z < -50.0, city.place_name(car.global_position)])
+	Input.action_press("back")
+	await _wait(2.0)
+	Input.action_release("back")
+	p.exit_vehicle()
+	await _wait(0.5)
+	if shots:
+		var views := [[Vector3(205, 1.5, -40), 0.0, -0.02, "123_country_gate"], [city.FARM + Vector3(-12, 1.5, 48), 0.15, 0.02, "124_farm"],
+			[city.WINDMILL + Vector3(-20, 1.5, 32), -0.56, 0.15, "125_windmill"], [city.RANCH + Vector3(32, 1.5, 12), 1.25, -0.02, "126_ranch"],
+			[Vector3(585, 1.5, -175), -0.3, -0.03, "127_curves"], [city.RANCH + Vector3(13.5, 1.5, 9.5), 0.62, -0.25, "129_hypercar"]]
+		for vw in views:
+			p.global_position = vw[0]
+			Game.cam_rig.yaw = vw[1]
+			Game.cam_rig.pitch = vw[2]
+			await _wait(1.2)
+			await _shot(vw[3])
+		Game.hud.toggle_map()
+		await _wait(0.8)
+		await _shot("128_big_map")
+		Game.hud.toggle_map()
+	if is_instance_valid(car):
+		car.queue_free()
+	Game.cam_rig.pitch = -0.08
+
+
+# ---------------------------------------------------------------- sports cars are harder to steal
+
+func _sports_lock(p) -> void:
+	_robber(p)
+	var st = Game.story
+	for sports in [false, true]:
+		Game.clear_heat()
+		Game.lockpick = false
+		var at: Vector3 = Game.city.intersection(Vector2i(4, 3)) + Vector3(5.0 if sports else -5.0, 0.3, 12.0)
+		var car = main._spawn_car(at, "none", false, sports)
+		await _wait(0.5)
+		p.global_position = car.global_position + Vector3(2.4, 0.2, 0)
+		await _wait(0.3)
+		var hint: String = p.hint()
+		st.try_steal(car)
+		var need: int = st.pick.need
+		var width: float = st.pick.width
+		# One slip
+		st.pick.pos = fmod(st.pick.zone + 0.5, 1.0)
+		st.try_steal(car)
+		var alarm: bool = st.pick.alarm
+		var n := 0
+		while not st.pick.is_empty() and n < 8:
+			st.pick.pos = st.pick.zone
+			st.try_steal(car)
+			n += 1
+		print("[r12] %s: hint '%s', presses needed %d, green zone %.3f, one slip -> alarm %s, stars %d; in after %d presses: %s" % [car.kind_name(), hint, need, width, alarm, Game.stars(), n, p.vehicle == car])
+		if p.vehicle:
+			p.exit_vehicle()
+		await _wait(0.5)
+		car.queue_free()
+	Game.clear_heat()
+
+
+# ---------------------------------------------------------------- drugs wear off at death
+
+func _drugs(p) -> void:
+	_robber(p)
+	var es = Game.story.estate
+	Game.money = 5000
+	es.take(3)     # Rainbow
+	es.take(1)     # Rush
+	await _wait(3.0)
+	print("[r12] on drugs: %s, screen effect %s, hue %.2f, doses %d" % [es.effects.keys(), es._fx_rect.visible, es._hue, es.doses.size()])
+	p.die()
+	await _wait(0.5)
+	print("[r12] dead: effects %s, screen effect %s, doses %d" % [es.effects.keys(), es._fx_rect.visible, es.doses.size()])
+	await _wait(5.0)
+	print("[r12] back on my feet (dead=%s): effects %s, screen effect %s, jump x%.1f, speed x%.2f" % [p.dead, es.effects.keys(), es._fx_rect.visible, es.jump_mult(), es.speed_mult()])
+	# After Rainbow wears off by itself the colours come back within a couple of seconds
+	es.take(3)
+	await _wait(2.5)
+	es.effects["rainbow"] = 0.01
+	await _wait(2.0)
+	print("[r12] Rainbow ran out: screen effect %s, hue %.2f" % [es._fx_rect.visible, es._hue])
 
 
 # ---------------------------------------------------------------- the hideout garage

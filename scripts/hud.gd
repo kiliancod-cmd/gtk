@@ -55,8 +55,8 @@ const KEYS := [
 			["Enter", "host: start the game (waiting room)"]]],
 	],
 ]
-const MAP_CENTER := Vector2(235.0, 355.0)   # what the big map covers (x, z) ...
-const MAP_SIZE := 890.0                     # ... and how many metres across
+const MAP_CENTER := Vector2(240.0, 170.0)   # what the big map covers (x, z) ...
+const MAP_SIZE := 1240.0                    # ... and how many metres across
 
 var money_l: Label
 var stars_r: RichTextLabel
@@ -501,6 +501,7 @@ func _minimap(root: Control) -> void:
 	map_cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	map_cam.size = 140.0
 	map_cam.far = 900.0
+	map_cam.cull_mask &= ~(1 << 11)     # no rain clouds on the map
 	var menv := Environment.new()
 	menv.background_mode = Environment.BG_COLOR
 	menv.background_color = Color(0.55, 0.7, 0.5)
@@ -563,6 +564,7 @@ func _big_map(root: Control) -> void:
 	map_cam_full.size = MAP_SIZE
 	map_cam_full.near = 1.0
 	map_cam_full.far = 700.0
+	map_cam_full.cull_mask &= ~(1 << 11)
 	map_cam_full.environment = map_cam.environment
 	map_cam_full.transform = Transform3D(Basis(Vector3.RIGHT, -PI / 2), Vector3(MAP_CENTER.x, 400.0, MAP_CENTER.y))
 	sv.add_child(map_cam_full)

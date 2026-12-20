@@ -2,13 +2,15 @@ extends RefCounted
 ## Builds the look of a car out of boxes and cylinders: body, glass, lights,
 ## and wheels that spin and steer. Faces -Z, wheels on the ground at y = 0.
 ## Body styles: 0 sedan, 1 hatchback, 2 SUV, 3 pickup (regular cars and police),
-## 0 wedge supercar, 1 muscle GT (sports cars). Special ones: police 10 SWAT
+## 0 wedge supercar, 1 muscle GT, 2 hypercar (sports cars; the hypercar is rare
+## and never turns up at random). Special ones: police 10 SWAT
 ## van, police 12 unmarked muscle car (lights hidden in the grille), 11 armoured
 ## cash van.
 
 const SWAT := 10
 const CASH_VAN := 11
 const UNMARKED := 12
+const HYPER := 2       # (a sports car style)
 
 const STYLES := 4
 const SPORTS_STYLES := 2
@@ -239,6 +241,8 @@ static func _build_new(car: Node3D, sports: bool, police: bool, style: int, pain
 	if sports:
 		if style == 1:
 			_muscle(car, body, out, paint)
+		elif style == HYPER:
+			_hyper(car, body, out, paint)
 		else:
 			_wedge(car, body, out, paint)
 	elif style == SWAT or style == CASH_VAN:
@@ -616,6 +620,75 @@ static func _wedge(car: Node3D, body: Node3D, out: Dictionary, paint: Color) -> 
 	for z in [-1.325, 1.325]:
 		for s in [-1.0, 1.0]:
 			wheel(car, out, s * 0.86, z, 0.34, 0.3 if z < 0 else 0.34, z < 0.0, Color(0.2, 0.2, 0.22), Color(0.95, 0.75, 0.05))
+
+
+## Hypercar: a long, very low carbon tub with a bubble canopy, a roof scoop,
+## big side pods, a tall rear wing and full-width light bars.
+static func _hyper(car: Node3D, body: Node3D, out: Dictionary, paint: Color) -> void:
+	var L := 4.8
+	var W := 2.06
+	var pm := paint_mat(paint)
+	var g := glass_mat()
+	var carbon := flat(Color(0.05, 0.05, 0.06), 0.3, 0.35)
+	var fz := -L * 0.5
+	var bz := L * 0.5
+	out.wheel_r = 0.35
+	out.wheelbase = 2.75
+	# Carbon lower tub, painted upper body
+	box(body, Vector3(W - 0.04, 0.16, L - 0.2), Vector3(0, 0.25, 0.02), carbon)
+	out.painted.append(box(body, Vector3(W, 0.26, L - 0.5), Vector3(0, 0.45, 0.15), pm))
+	# Long low nose
+	out.painted.append(slope(body, Vector2(fz + 0.02, 0.36), Vector2(-0.95, 0.6), W - 0.1, 0.12, 0, pm))
+	box(body, Vector3(W + 0.1, 0.04, 0.42), Vector3(0, 0.17, fz + 0.2), carbon)
+	box(body, Vector3(0.9, 0.1, 0.04), Vector3(0, 0.32, fz + 0.01), black())
+	# Bubble canopy
+	slope(body, Vector2(-0.95, 0.6), Vector2(-0.2, 1.06), 1.3, 0.05, 0, g)
+	out.painted.append(box(body, Vector3(1.16, 0.06, 0.55), Vector3(0, 1.07, 0.06), pm))
+	slope(body, Vector2(0.33, 1.06), Vector2(1.05, 0.78), 1.18, 0.05, 0, g)
+	# Roof scoop and the spine over the engine
+	out.painted.append(box(body, Vector3(0.36, 0.2, 0.5), Vector3(0, 1.2, 0.18), pm))
+	box(body, Vector3(0.26, 0.12, 0.03), Vector3(0, 1.22, -0.08), black())
+	out.painted.append(slope(body, Vector2(0.43, 1.28), Vector2(1.95, 0.8), 0.2, 0.08, 0, pm))
+	box(body, Vector3(1.2, 0.04, 0.9), Vector3(0, 0.79, 1.55), carbon)
+	for s in [-1.0, 1.0]:
+		# Side glass, side pods with big intakes, mirrors on stalks
+		box(body, Vector3(0.05, 0.28, 1.0), Vector3(s * 0.64, 0.86, -0.05), g)
+		out.painted.append(slope(body, Vector2(-0.95, 0.6), Vector2(-0.2, 1.07), 0.07, 0.07, s * 0.66, pm))
+		out.painted.append(box(body, Vector3(0.36, 0.34, 1.9), Vector3(s * (W * 0.5 - 0.18), 0.72, 0.95), pm))
+		box(body, Vector3(0.05, 0.3, 0.75), Vector3(s * (W * 0.5 + 0.005), 0.58, 0.35), black())
+		for k in 4:
+			box(body, Vector3(0.06, 0.02, 0.75), Vector3(s * (W * 0.5 + 0.01), 0.47 + k * 0.07, 0.35), carbon)
+		box(body, Vector3(0.04, 0.08, 2.3), Vector3(s * (W * 0.5 + 0.005), 0.22, 0.0), carbon)
+		box(body, Vector3(0.22, 0.07, 0.12), Vector3(s * (W * 0.5 + 0.1), 0.86, -0.55), pm)
+		box(body, Vector3(0.12, 0.03, 0.03), Vector3(s * (W * 0.5 + 0.0), 0.84, -0.55), carbon)
+		# Swan-neck wing pylons
+		box(body, Vector3(0.06, 0.5, 0.14), Vector3(s * 0.5, 1.05, 2.12), carbon)
+		# Wheel arch openings
+		for z in [-1.375, 1.375]:
+			box(body, Vector3(0.02, 0.42, 0.88), Vector3(s * (W * 0.5 + 0.002), 0.42, z), flat(Color(0.02, 0.02, 0.02)))
+	# The rear wing
+	out.painted.append(box(body, Vector3(2.0, 0.05, 0.46), Vector3(0, 1.32, 2.18), pm))
+	box(body, Vector3(2.0, 0.03, 0.2), Vector3(0, 1.38, 2.36), carbon)
+	box(body, Vector3(0.04, 0.26, 0.56), Vector3(-1.0, 1.28, 2.18), carbon)
+	box(body, Vector3(0.04, 0.26, 0.56), Vector3(1.0, 1.28, 2.18), carbon)
+	# Diffuser with big fins
+	box(body, Vector3(W - 0.16, 0.18, 0.32), Vector3(0, 0.26, bz - 0.1), black())
+	for k in 6:
+		box(body, Vector3(0.03, 0.2, 0.36), Vector3(-0.75 + k * 0.3, 0.26, bz - 0.06), carbon)
+	# Light bars front and back
+	out.head.append(box(body, Vector3(W - 0.3, 0.04, 0.08), Vector3(0, 0.52, fz + 0.32), light_mat(Color(1.0, 0.97, 0.9), 2.6), Vector3(-0.3, 0, 0)))
+	for s in [-1.0, 1.0]:
+		out.head.append(box(body, Vector3(0.3, 0.05, 0.1), Vector3(s * 0.72, 0.5, fz + 0.36), light_mat(Color(1.0, 0.97, 0.9), 2.6), Vector3(-0.3, 0, 0)))
+		out.reverse.append(box(body, Vector3(0.14, 0.04, 0.04), Vector3(s * 0.4, 0.55, bz - 0.24), flat(Color(0.8, 0.8, 0.8), 0.2, 0.3)))
+	out.tail.append(box(body, Vector3(W - 0.12, 0.05, 0.04), Vector3(0, 0.64, bz - 0.24), light_mat(Color(0.6, 0.02, 0.02), 1.0)))
+	# Two big centre exhausts
+	for x in [-0.13, 0.13]:
+		cyl(body, 0.08, 0.2, Vector3(x, 0.44, bz - 0.2), chrome(), Vector3(PI / 2, 0, 0))
+		out.exhaust.append(Vector3(x, 0.44, bz - 0.06))
+	_plates(body, fz - 0.03, bz - 0.1, 0.3, 0.4)
+	for z in [-1.375, 1.375]:
+		for s in [-1.0, 1.0]:
+			wheel(car, out, s * 0.89, z, 0.35, 0.32 if z < 0 else 0.38, z < 0.0, Color(0.12, 0.12, 0.13), Color(0.55, 1.0, 0.1))
 
 
 ## Long-hood GT with racing stripes and a hood scoop.

@@ -499,9 +499,15 @@ func _overdose() -> void:
 	Game.player.die()
 
 
-## Something cleared our head (death, arrest).
+## Something cleared our head (death, arrest): every drug wears off at once,
+## the screen goes back to normal, and the doses before don't count towards
+## an overdose any more.
 func sober_up() -> void:
 	effects.clear()
+	doses.clear()
+	_hue = 0.0
+	if _fx_rect:
+		_fx_rect.visible = false
 
 
 func has(id: String) -> bool:
@@ -556,9 +562,10 @@ func _process(delta: float) -> void:
 		dark = 0.55
 	if has("rainbow"):
 		wobble = 1.4
-		_hue += delta * 1.3
+		_hue = fmod(_hue + delta * 1.3, TAU)
 	else:
-		_hue = move_toward(_hue, 0.0, delta * 2.0)
+		# back to normal colours the short way round (a second or so)
+		_hue = move_toward(wrapf(_hue, -PI, PI), 0.0, delta * 2.0)
 	var on := wobble > 0.0 or sat != 1.0 or dark > 0.0 or absf(_hue) > 0.001
 	_fx_rect.visible = on
 	if on:

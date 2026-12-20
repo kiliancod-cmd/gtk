@@ -75,6 +75,10 @@ func _ready() -> void:
 		var p: Vector3 = city.intersection(spot) + Vector3(-5.0, 0.3, 12.0)   # tight against the curb, clear of the lane
 		_net_register(_spawn_car(p, "none", false, true, Car.SPORTS_COLORS[(k * 3 + 1) % Car.SPORTS_COLORS.size()], (k + 1) % 2), "park%d" % k)
 		k += 1
+	# The hypercar at Hilltop Ranch, out in the country
+	var hc := _spawn_car(city.ranch_car[0], "none", false, true, Color(0.45, 0.85, 0.1), Car.Model.HYPER)
+	hc.rotation.y = city.ranch_car[1]
+	_net_register(hc, "ranch0")
 	# And some everyday cars at the curbs, both sides of the street (the same
 	# ones for every player online: fixed colours and models)
 	var everyday := [[Vector2i(1, 4), 1], [Vector2i(3, 1), -1], [Vector2i(5, 4), 1], [Vector2i(6, 9), -1],

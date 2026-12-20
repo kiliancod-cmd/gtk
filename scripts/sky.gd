@@ -8,6 +8,8 @@ extends Node
 ## Every few minutes it rains for a while: streaks of rain around the camera
 ## (they stop at the roofs), the sound of it, grey skies, and wet roads
 ## that hold the tyres less well (car.gd uses Game.wet).
+## Before the rain, blocky grey clouds gather high over the city (they drift
+## with the wind, fade into the haze far away, and break up after the rain).
 ## Online the host's clock and weather are everybody's.
 
 const HOURS_PER_SEC := 1.0 / 60.0
@@ -17,8 +19,11 @@ const DAY_HORIZON := Color(0.75, 0.82, 0.92)
 const DUSK_HORIZON := Color(0.95, 0.58, 0.35)
 const NIGHT_TOP := Color(0.02, 0.03, 0.08)
 const NIGHT_HORIZON := Color(0.07, 0.09, 0.16)
-const RAIN_TOP := Color(0.42, 0.45, 0.5)
+const RAIN_TOP := Color(0.46, 0.48, 0.52)
 const RAIN_HORIZON := Color(0.6, 0.62, 0.65)
+const CLOUD_R := 460.0          # clouds cover this far around the camera
+const CLOUD_LAYER := 1 << 11    # (the map cameras leave this layer out)
+const WIND := Vector2(3.2, 1.1)  # m/s
 
 var env: Environment
 var sky_mat: ProceduralSkyMaterial
@@ -34,6 +39,11 @@ var _rain_snd: AudioStreamPlayer
 var _head: SpotLight3D         # the headlights of the car we drive
 var _lamp_mat: StandardMaterial3D
 var _head_mat: StandardMaterial3D
+var cover := 0.0               # 0..1, how much the clouds have gathered
+var _clouds: MultiMeshInstance3D
+var _cloud_base: Array = []    # each cloud's centre, before the wind moves it
+var _cloud_parts: Array = []   # [cloud, offset, size, underside?] per block
+var _drift := Vector2.ZERO
 
 
 func setup(e: Environment, s: DirectionalLight3D) -> void:
@@ -54,6 +64,7 @@ func setup(e: Environment, s: DirectionalLight3D) -> void:
 		add_child(o)
 		_lights.append(o)
 	_build_rain()
+	_build_clouds()
 	_apply()
 
 
@@ -98,6 +109,69 @@ func _build_rain() -> void:
 	add_child(_rain_snd)
 
 
+## The clouds: a few dozen clumps of big flat blocks, in one multimesh.
+func _build_clouds() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	for c in 58:
+		_cloud_base.append(Vector3(rng.randf_range(-CLOUD_R, CLOUD_R), rng.randf_range(120.0, 160.0), rng.randf_range(-CLOUD_R, CLOUD_R)))
+		var w := rng.randf_range(40.0, 95.0)
+		for k in rng.randi_range(4, 7):
+			var size := Vector3(rng.randf_range(0.4, 0.8) * w, rng.randf_range(7.0, 15.0), rng.randf_range(0.3, 0.6) * w)
+			var off := Vector3(rng.randf_range(-0.4, 0.4) * w, rng.randf_range(-3.0, 7.0), rng.randf_range(-0.35, 0.35) * w)
+			_cloud_parts.append([c, off, size, off.y < 1.0])
+	var box := BoxMesh.new()
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.vertex_color_use_as_albedo = true
+	m.vertex_color_is_srgb = true
+	m.disable_fog = true       # (we fade them into the haze ourselves)
+	box.material = m
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = box
+	mm.instance_count = _cloud_parts.size()
+	_clouds = MultiMeshInstance3D.new()
+	_clouds.multimesh = mm
+	_clouds.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_clouds.layers = CLOUD_LAYER
+	_clouds.custom_aabb = AABB(Vector3(-5000, 0, -5000), Vector3(10000, 400, 10000))
+	_clouds.visible = false
+	add_child(_clouds)
+
+
+func _update_clouds(delta: float) -> void:
+	var want := 1.0 if rain_target > 0.0 else 0.0
+	want = maxf(want, Game.wet)
+	cover = move_toward(cover, want, delta / (30.0 if want > cover else 45.0))
+	_drift += WIND * delta
+	var cam: Camera3D = get_viewport().get_camera_3d()
+	_clouds.visible = cover > 0.01 and cam != null
+	if not _clouds.visible:
+		return
+	var c := cam.global_position
+	# Where each cloud is now: blown along, and kept within reach of the camera
+	var at: Array = []
+	for b in _cloud_base:
+		at.append(Vector3(c.x + wrapf(b.x + _drift.x - c.x, -CLOUD_R, CLOUD_R), b.y, c.z + wrapf(b.z + _drift.y - c.z, -CLOUD_R, CLOUD_R)))
+	# Grey, darker with more rain and at night; far away they melt into the sky
+	var col := Color(0.66, 0.68, 0.72).lerp(Color(0.44, 0.46, 0.5), Game.wet)
+	col = col.lerp(Color(0.07, 0.08, 0.12), Game.darkness)
+	var under := col.darkened(0.2)
+	var hor := sky_mat.sky_horizon_color
+	var grow := 0.2 + 0.8 * cover
+	var mm := _clouds.multimesh
+	for i in _cloud_parts.size():
+		var part: Array = _cloud_parts[i]
+		var p: Vector3 = at[part[0]] + part[1] * grow
+		var d := Vector2(p.x - c.x, p.z - c.z).length()
+		var fade := smoothstep(CLOUD_R * 0.45, CLOUD_R * 0.95, d)
+		var s: Vector3 = part[2] * grow
+		mm.set_instance_transform(i, Transform3D(Basis.from_scale(s), p))
+		mm.set_instance_color(i, (under if part[3] else col).lerp(hor, fade))
+
+
 func _process(delta: float) -> void:
 	if env == null:
 		return
@@ -121,6 +195,7 @@ func _process(delta: float) -> void:
 		Game.clock = fmod(Game.clock + delta * HOURS_PER_SEC, 24.0)
 	Game.wet = move_toward(Game.wet, rain_target, delta / 25.0)
 	_apply()
+	_update_clouds(delta)
 	_lamp_t -= delta
 	if _lamp_t <= 0.0:
 		_lamp_t = 0.4
@@ -161,7 +236,8 @@ func _apply() -> void:
 	var dusk := clampf(1.0 - absf(day) / 0.25, 0.0, 1.0)
 	var wet := Game.wet
 	var dark := Game.darkness
-	var top := DAY_TOP.lerp(RAIN_TOP, wet * 0.8).lerp(NIGHT_TOP, dark)
+	var grey := maxf(wet, cover * 0.7)
+	var top := DAY_TOP.lerp(RAIN_TOP, grey * 0.95).lerp(NIGHT_TOP, dark)
 	var hor := DAY_HORIZON.lerp(DUSK_HORIZON, dusk * (1.0 - wet) * (1.0 - dark * 0.6)).lerp(RAIN_HORIZON, wet * 0.7).lerp(NIGHT_HORIZON, dark)
 	sky_mat.sky_top_color = top
 	sky_mat.sky_horizon_color = hor
