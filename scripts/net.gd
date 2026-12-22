@@ -5,10 +5,12 @@ extends Node
 ## One player hosts, the others join with the host's address. Made for
 ## Tailscale (use the host's 100.x.y.z address), but any LAN works too.
 ##
-## Everybody builds the same city from the same seed. Pedestrians, traffic and
-## police are local to each player (each player has their own wanted level).
-## What is shared: the players themselves, the cars and planes they use, shots,
-## rockets, explosions and every change to the buildings.
+## Everybody builds the same city from the same seed. Pedestrians are local to
+## each player, and so is the wanted level. What is shared: the players
+## themselves, the cars and planes they use, the traffic and the police (each
+## player's computer drives the traffic and police around them, and everyone
+## else sees copies: see "the traffic and the police" below), shots, rockets,
+## explosions and every change to the buildings.
 ##
 ## Vehicles that matter to more than one player have a key. A vehicle's owner
 ## simulates it and sends its position; everyone else shows a copy that follows
@@ -35,7 +37,7 @@ extends Node
 const PORT := 24565
 const MAX_PLAYERS := 6
 const TEAM_SIZE := 3
-const VERSION := 13
+const VERSION := 14
 const SEND_RATE := 20.0
 # Robbers wear warm colours, cops are told apart by blue name tags
 const SLOT_COLORS := [Color(0.92, 0.32, 0.22), Color(0.98, 0.62, 0.15), Color(0.72, 0.32, 0.88),
@@ -45,6 +47,9 @@ const TEAM_NAMES := {"robber": "Robbers", "cop": "Cops"}
 const LOG_MAX := 30000
 
 const RemotePlayer = preload("res://scripts/remote_player.gd")
+const NPC = preload("res://scripts/npc.gd")
+const AI_SEND_RANGE := 260.0     # traffic and police are sent to players this close
+const HAND_OVER := 110.0         # a traffic car this close to someone else (and far from us) becomes theirs
 const Weapons = preload("res://scripts/weapons.gd")
 
 signal status(text: String)    # connection progress, for the menu
@@ -61,6 +66,9 @@ var _want_team := "robber"
 var roster := {}               # peer id -> {"name": String, "slot": int}
 var puppets := {}              # peer id -> RemotePlayer
 var vehicles := {}             # key -> vehicle
+var npcs := {}                 # key -> police officer on foot (ours and other players')
+var npc_owner := {}            # key -> peer id
+var _tick := 0
 var world_ready := false
 var applying := 0              # > 0 while applying something a peer sent (so it is not sent back)
 var last_attacker := 0
@@ -129,6 +137,8 @@ func _reset() -> void:
 	_join_log = []
 	_log = []
 	_key_n = 0
+	npcs = {}
+	npc_owner = {}
 
 
 func _wire() -> void:
@@ -238,12 +248,29 @@ func _on_peer_disconnected(id: int) -> void:
 		puppets.erase(id)
 	if Game.story:
 		Game.story.estate.free_owner(id)
-	# Their vehicles stay where they are and go back to the host
+	# Their vehicles stay where they are and go back to the host (who keeps
+	# driving their traffic and police)
 	for key in vehicles:
 		var v = vehicles[key]
 		if is_instance_valid(v) and v.net_owner == id:
 			v.net_owner = 1
-			v.net_set_puppet(false)
+			if is_host:
+				if v.has_method("net_take_over"):
+					var ai: bool = v.net_ai_drv != ""
+					v.net_take_over(v.speed)
+					if ai:
+						v.set_meta("ai_shared", true)
+						_watch(v)
+				else:
+					v.net_set_puppet(false)
+	# Their police officers go with them
+	for key in npc_owner.keys():
+		if npc_owner[key] == id:
+			var n = npcs.get(key)
+			if is_instance_valid(n):
+				n.queue_free()
+			npcs.erase(key)
+			npc_owner.erase(key)
 	if is_host:
 		_roster.rpc(roster)
 
@@ -439,6 +466,10 @@ func _ready_to_play() -> void:
 			_claim.rpc_id(id, key, my_id(), kind_of(v), paint_of(v), v.global_transform, v.health)
 		if v.wrecked:
 			_wreck.rpc_id(id, key)
+	for key in npcs:
+		var n = npcs[key]
+		if is_instance_valid(n) and npc_owner.get(key) == my_id() and not n.dead:
+			_npc_new.rpc_id(id, key, my_id(), n.global_position, n.model.rotation.y)
 
 
 func register(v: Node3D, key: String) -> void:
@@ -532,16 +563,32 @@ func _physics_process(delta: float) -> void:
 		| (Game.stars() << 3) | (maxi(Weapons.ALL.find(p.weapon().id), 0) << 6) \
 		| (512 if p.hands_up else 0) | (1024 if p.cuffed else 0) | (2048 if not p.rest.is_empty() else 0)
 	_pstate.rpc(p.global_position, p.model.rotation.y, Vector2(p.velocity.x, p.velocity.z).length(), flags, vkey, p.health)
+	_tick += 1
+	if _tick % 10 == 0 and phase != "lobby":
+		_share_new()
+	var half := _tick % 2 == 0
 	for key in vehicles:
 		var v = vehicles[key]
 		if not is_instance_valid(v) or v.net_owner != my_id() or v.net_puppet or not v.net_claimed:
 			continue
+		var ai: bool = v.has_meta("ai_shared") and v.driver != "player"
+		if ai and not half and not v.net_send_once:
+			continue     # traffic and police: 10 times a second is plenty
 		var moving: bool = v.driver == "player" or absf(v.speed) > 0.2 or not v.is_on_floor()
 		if moving or v.net_send_once:
 			v.net_send_once = false
 			var thr: float = v.throttle
 			var aux: Vector2 = v.net_aux() if v.has_method("net_aux") else Vector2.ZERO
-			_vstate.rpc(key, v.global_transform, v.speed, thr, aux)
+			if not ai:
+				_vstate.rpc(key, v.global_transform, v.speed, thr, aux)
+				continue
+			# Only to the players close enough to see it
+			for id in puppets:
+				var pup = puppets[id]
+				if is_instance_valid(pup) and pup.global_position.distance_squared_to(v.global_position) < AI_SEND_RANGE * AI_SEND_RANGE:
+					_vstate.rpc_id(id, key, v.global_transform, v.speed, thr, aux)
+	if half:
+		_send_npcs()
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered", 1)
@@ -616,6 +663,177 @@ func _claim(key: String, owner: int, kind: String, paint: Color, xf: Transform3D
 	if fresh:
 		v.global_transform = xf
 	v.net_target(xf, 0.0, 0.0)
+
+
+# ---------------------------------------------------------------- the traffic and the police
+#
+# Each computer drives the traffic and police around its own player, as in a
+# solo game. Online every one of those cars (and the police helicopter, and
+# officers on foot once they're after someone) is shared as soon as it shows
+# up: the others get a copy that follows along. A traffic car that drives off
+# far from its owner and close to another player is handed over to that
+# player's computer. The owner removes it once nobody is near.
+
+## New traffic and police here: share them.
+func _share_new() -> void:
+	for v in get_tree().get_nodes_in_group("vehicle"):
+		if v.net_key != "" or v.wrecked:
+			continue
+		var d = v.get("driver")
+		if d == "ai" or d == "police" or (v.get("police") == true and v.get("deployed") == true):
+			claim(v)
+			v.set_meta("ai_shared", true)
+			v.net_send_once = true
+			_watch(v)
+	for n in get_tree().get_nodes_in_group("cop"):
+		if n.net_key == "" and not n.dead and n.role == "ped" and n.state == "chase":
+			share_npc(n)
+
+
+func _watch(v: Node) -> void:
+	if not v.tree_exiting.is_connected(_ai_gone):
+		v.tree_exiting.connect(_ai_gone.bind(v))
+
+
+## One of ours went away (out of everybody's sight): everybody drops it.
+func _ai_gone(v: Node) -> void:
+	if not active or not world_ready or v.net_owner != my_id() or v.net_puppet:
+		return
+	if vehicles.get(v.net_key) == v:
+		vehicles.erase(v.net_key)
+		_unspawn.rpc(v.net_key)
+
+
+## The nearest other player to pos: [peer id, distance] (distance 1e9 if alone).
+func nearest_other(pos: Vector3) -> Array:
+	var best := [0, 1e9]
+	for id in puppets:
+		var pup = puppets[id]
+		if is_instance_valid(pup):
+			var d: float = pup.global_position.distance_to(pos)
+			if d < best[1]:
+				best = [id, d]
+	return best
+
+
+## Hand one of our traffic cars over to another player's computer.
+func give(v: Node3D, to: int) -> void:
+	v.net_ai_drv = v.driver if v.driver == "ai" or v.driver == "police" else ""
+	v.net_owner = to
+	v.net_set_puppet(true)
+	_give.rpc(v.net_key, to, v.speed)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _give(key: String, owner: int, spd: float) -> void:
+	var v = vehicles.get(key)
+	if v == null or not is_instance_valid(v):
+		return
+	v.net_owner = owner
+	if owner == my_id():
+		v.net_take_over(spd)
+		v.set_meta("ai_shared", true)
+		_watch(v)
+
+
+## A police officer on foot started chasing us: the others see them too.
+func share_npc(n: Node3D) -> void:
+	_key_n += 1
+	var key := "n%d_%d" % [my_id(), _key_n]
+	n.net_key = key
+	npcs[key] = n
+	npc_owner[key] = my_id()
+	n.tree_exiting.connect(_npc_left.bind(n))
+	_npc_new.rpc(key, my_id(), n.global_position, n.model.rotation.y)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _npc_new(key: String, owner: int, pos: Vector3, yaw: float) -> void:
+	if not world_ready:
+		_pending.append(_npc_new.bind(key, owner, pos, yaw))
+		return
+	if npcs.has(key) and is_instance_valid(npcs[key]):
+		return
+	var n := NPC.new()
+	n.is_cop = true
+	n.net_puppet = true
+	n.net_key = key
+	n.position = pos
+	Game.world.add_child(n)
+	n.model.rotation.y = yaw
+	n.net_set(pos, yaw, 0.0, 0)
+	npcs[key] = n
+	npc_owner[key] = owner
+
+
+func _send_npcs() -> void:
+	var keys := PackedStringArray()
+	var data := PackedFloat32Array()
+	for key in npcs:
+		var n = npcs[key]
+		if npc_owner.get(key) != my_id() or not is_instance_valid(n) or n.dead:
+			continue
+		var p: Vector3 = n.global_position
+		var flags: int = (1 if n.model.aiming else 0) | (2 if n.model.hands_up else 0)
+		keys.append(key)
+		data.append_array([p.x, p.y, p.z, n.model.rotation.y, Vector2(n.velocity.x, n.velocity.z).length(), float(flags)])
+	if keys.size() > 0:
+		_nstate.rpc(keys, data)
+
+
+@rpc("any_peer", "call_remote", "unreliable_ordered", 4)
+func _nstate(keys: PackedStringArray, data: PackedFloat32Array) -> void:
+	if not world_ready:
+		return
+	for i in keys.size():
+		var n = npcs.get(keys[i])
+		if n != null and is_instance_valid(n) and n.net_puppet and not n.dead:
+			var k := i * 6
+			n.net_set(Vector3(data[k], data[k + 1], data[k + 2]), data[k + 3], data[k + 4], int(data[k + 5]))
+
+
+## We hit another player's officer: their computer works out what happens.
+func npc_damage(n: Node3D, amount: float, pos) -> void:
+	if active and npc_owner.has(n.net_key):
+		_ndamage.rpc_id(npc_owner[n.net_key], n.net_key, amount, pos if pos is Vector3 else Vector3.ZERO, pos is Vector3)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _ndamage(key: String, amount: float, pos: Vector3, has_pos: bool) -> void:
+	var n = npcs.get(key)
+	if n != null and is_instance_valid(n) and not n.net_puppet:
+		n.take_damage(amount, null, pos if has_pos else null)
+
+
+func npc_died(n: Node3D, amount: float, pos) -> void:
+	if active and npc_owner.get(n.net_key) == my_id():
+		_ndead.rpc(n.net_key, amount, pos if pos is Vector3 else Vector3.ZERO, pos is Vector3)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _ndead(key: String, amount: float, pos: Vector3, has_pos: bool) -> void:
+	var n = npcs.get(key)
+	if n != null and is_instance_valid(n) and n.net_puppet and not n.dead:
+		n.net_die(amount, pos if has_pos else null)
+
+
+func _npc_left(n: Node) -> void:
+	if not active or not world_ready:
+		return
+	var key: String = n.net_key
+	if npc_owner.get(key) == my_id() and npcs.get(key) == n:
+		npcs.erase(key)
+		npc_owner.erase(key)
+		_ngone.rpc(key)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _ngone(key: String) -> void:
+	var n = npcs.get(key)
+	npcs.erase(key)
+	npc_owner.erase(key)
+	if n != null and is_instance_valid(n) and not n.dead:
+		n.queue_free()
 
 
 func vehicle_wrecked(v: Node3D) -> void:

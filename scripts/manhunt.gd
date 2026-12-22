@@ -4,7 +4,8 @@ extends Node
 ##  - roadblocks: two patrol cars parked across the road ahead of you, with
 ##    officers behind them, and (at five stars) a spike strip in front;
 ##  - a spike strip shreds the tyres: the car gets slow and hard to steer.
-## Like the rest of the AI police, this is local: each convict gets their own.
+## Like the rest of the AI police, each wanted convict's computer runs their own;
+## online the other players see it all too (net.gd).
 
 const Heli = preload("res://scripts/heli.gd")
 const Car = preload("res://scripts/car.gd")

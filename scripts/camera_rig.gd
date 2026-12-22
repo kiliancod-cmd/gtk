@@ -3,6 +3,9 @@ extends Node3D
 ## a chase cam for planes (the mouse looks around it, and the view swings
 ## back behind the plane once you leave the mouse alone).
 
+const PITCH_UP := 1.25        # how far up you can look (and aim) on foot: high enough for a helicopter overhead
+const PITCH_DOWN := -1.35
+
 var target: Node3D
 var yaw := 0.0
 var pitch := -0.25
@@ -65,7 +68,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			look_pitch = clampf(look_pitch - dy * 0.0035 * s, -1.2, 0.9)
 		else:
 			yaw -= e.relative.x * 0.0025 * s
-			pitch = clampf(pitch - dy * 0.0025 * s, -1.35, 0.7)
+			pitch = clampf(pitch - dy * 0.0025 * s, PITCH_DOWN, PITCH_UP)
 		mouse_idle = 0.0
 
 
@@ -76,7 +79,10 @@ func _process(delta: float) -> void:
 	global_position = target.global_position + Vector3.UP * height
 	# Over-the-shoulder on foot so the crosshair isn't blocked by the player
 	if target == Game.player:
-		global_position += Basis(Vector3.UP, yaw).x * 0.7
+		# Looking steeply up (at a helicopter): further over the shoulder and a bit
+		# higher, so we look past our own back rather than into it
+		var up_k := clampf((pitch - 0.5) / (PITCH_UP - 0.5), 0.0, 1.0)
+		global_position += Basis(Vector3.UP, yaw).x * (0.7 + 0.55 * up_k) + Vector3.UP * 0.45 * up_k
 	if chase_mode():
 		var tb := target.global_transform.basis
 		var want := Basis(Vector3.UP, target.global_rotation.y) * Basis(Vector3.RIGHT, -0.18)

@@ -90,6 +90,9 @@ var net_send_once := false
 var _net_xf := Transform3D.IDENTITY
 var _net_has := false
 var _net_yaw := 0.0
+var net_ai_drv := ""          # a copy of someone else's traffic ("ai") or police ("police") car
+var net_engine := true        # (a copy) the engine is running
+var _net_far := 0
 
 # Cars far from the player update less often and skip their looks and sound
 var _near := true
@@ -237,6 +240,9 @@ func _lod_every() -> int:
 		_near = true
 		return 1
 	var d2 := global_position.distance_squared_to(Game.player_body().global_position)
+	if net_key != "" and Net.active:
+		var o: float = Net.nearest_other(global_position)[1]
+		d2 = minf(d2, o * o)     # someone else is watching it
 	_near = d2 < 80.0 * 80.0
 	if driver == "none" and pv.length_squared() < 0.04 and is_on_floor():
 		return 2 if d2 < 30.0 * 30.0 else 8
@@ -746,7 +752,7 @@ func _blocker(hit: Dictionary) -> String:
 		var s = c.get("speed")
 		if s != null and absf(s) > 1.0:
 			return "traffic"
-		if c.get("driver") in ["ai", "police"] and c.get("_blocked_t") < 8.0:
+		if c.has_method("ai_drv") and c.ai_drv() in ["ai", "police"] and c.get("_blocked_t") < 8.0:
 			return "traffic"
 		return "thing"
 	# Walls, rubble, fallen pieces of building: only when they are on the road
@@ -958,7 +964,7 @@ func _deploy() -> void:
 func enter(p: Node) -> bool:
 	if wrecked:
 		return false
-	if driver == "ai" or driver == "police":
+	if ai_drv() == "ai" or ai_drv() == "police":
 		var guy := NPC.new()
 		guy.is_cop = police
 		guy.position = exit_point()
@@ -1007,13 +1013,35 @@ func _beacons(delta: float) -> void:
 	model.beacons[1].visible = on and not flip
 
 
-## Online: the siren switch rides along with the car's position.
+## Who is driving: "ai" (traffic), "police", "player", "none"; for a copy of
+## someone else's car, who drives it on their computer.
+func ai_drv() -> String:
+	return net_ai_drv if driver == "remote" else driver
+
+
+## Online: the siren, who drives it and the engine ride along with the car's position.
 func net_aux() -> Vector2:
-	return Vector2(1.0 if siren_on else 0.0, 0.0)
+	var code := 1 if driver == "ai" else (2 if driver == "police" else 0)
+	return Vector2(1.0 if siren_active() else 0.0, float(code + (4 if engine_on else 0)))
 
 
 func net_aim(aux: Vector2) -> void:
 	siren_on = aux.x > 0.5
+	var code := int(aux.y)
+	net_ai_drv = ["", "ai", "police", ""][code & 3]
+	net_engine = code & 4 != 0
+
+
+## Another player's traffic car is ours to drive now (it came close to us).
+func net_take_over(spd: float) -> void:
+	var drv := net_ai_drv
+	net_set_puppet(false)
+	driver = drv if drv != "" else "none"
+	speed = spd
+	pv = -global_transform.basis.z * spd
+	if driver == "ai" or driver == "police":
+		engine_on = true
+		_ai_start()
 
 
 func exit_point() -> Vector3:
@@ -1086,6 +1114,7 @@ func net_set_puppet(on: bool) -> void:
 	elif driver == "remote":
 		driver = "none"
 		speed = 0.0
+		siren_on = false
 	velocity = Vector3.ZERO
 
 
@@ -1118,9 +1147,14 @@ func _net_follow(delta: float) -> void:
 	rpm = move_toward(rpm, maxf(_gear_rpm(gear, speed) if gear > 0 else spec.idle, spec.idle), spec.red * 3.0 * delta)
 	braking = throttle < -0.1 and speed > 0.6
 	_lat_acc = yaw_rate * speed
-	engine_on = not wrecked and (driver == "remote" or absf(speed) > 0.5)
-	_animate(delta)
+	engine_on = not wrecked and ((driver == "remote" and net_engine) or absf(speed) > 0.5)
+	# Far away: the wheels and lights only now and then
+	var d2 := global_position.distance_squared_to(Game.player_body().global_position) if Game.player else 0.0
+	_near = d2 < 80.0 * 80.0
+	_net_far += 1
+	if d2 < 150.0 * 150.0 or _net_far % 4 == 0:
+		_animate(delta)
+		_beacons(delta)
 	_sound(delta)
-	_beacons(delta)
 	if absf(speed) > 4.0 and not wrecked:
 		_run_over(-global_transform.basis.z)

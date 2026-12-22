@@ -301,6 +301,7 @@ func _door_gun(at: Vector3) -> void:
 		var h := Game.ray(from, from + pd * 110.0, [get_rid()])
 		var end: Vector3 = h.position if h else from + pd * 110.0
 		Game.tracer(from, end)
+		Net.shot(from, end, "ar15" if k == 0 else "", h != null)
 		if h:
 			Game.bullet_hit(h, 9.0, self)
 	Sfx.play("ar15", from, 2.0, 0.95, 30.0)

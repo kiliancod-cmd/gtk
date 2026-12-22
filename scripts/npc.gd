@@ -44,13 +44,19 @@ var pool: MeshInstance3D
 var _near := true
 var _lod_acc := 0.0
 var _lod_off := 0
+var net_key := ""            # online: an officer the other players see too (net.gd)
+var net_puppet := false      # a copy of another player's officer: it just follows along
+var _net_pos := Vector3.ZERO
+var _net_yaw := 0.0
+var _net_spd := 0.0
+var _hit_by_me_t := -100.0
 
 
 func _ready() -> void:
 	add_to_group("npc")
 	add_to_group("damageable")
-	if is_cop:
-		add_to_group("cop")
+	if is_cop and not net_puppet:
+		add_to_group("cop")      # (a copy doesn't look for us, or keep our wanted level up)
 	collision_layer = Game.L_CHAR
 	collision_mask = Game.L_WORLD | Game.L_VEHICLE
 	floor_snap_length = 0.3
@@ -151,6 +157,9 @@ func _lod_every() -> int:
 	if Game.player == null:
 		return 1
 	var d2 := global_position.distance_squared_to(Game.player_body().global_position)
+	if net_key != "" and Net.active:
+		var o: float = Net.nearest_other(global_position)[1]
+		d2 = minf(d2, o * o)     # someone else is watching
 	_near = d2 < 70.0 * 70.0
 	if state == "chase":
 		return 1 if d2 < 50.0 * 50.0 else 2
@@ -163,6 +172,9 @@ func _lod_every() -> int:
 
 func _physics_process(delta: float) -> void:
 	if dead:
+		return
+	if net_puppet:
+		_net_follow(delta)
 		return
 	if role == "suspect":
 		_suspect(delta)
@@ -305,6 +317,7 @@ func _chase(delta: float) -> void:
 				tgt.take_damage(7.0, self, aim_at)
 			Game.tracer(muzzle, aim_at + miss, Color(1, 0.7, 0.4))
 			Sfx.play("cop_shot", muzzle, -2.0, 1.08, 14.0)
+			Net.shot(muzzle, aim_at + miss, "cop_shot", false)
 
 
 func hold_up() -> void:
@@ -365,6 +378,17 @@ func take_damage(amount: float, src: Node, pos = null) -> void:
 	if dead:
 		_hit_corpse(amount, src, pos)
 		return
+	if net_puppet:
+		# Another player's officer: their computer works out what it does to them
+		if pos is Vector3 and amount < 60.0:
+			model.splatter(pos, Vector3.ZERO, 2)
+		if src == Game.player or (src != null and src == Game.player.vehicle):
+			_hit_by_me_t = Game.now()
+			Game.resist_t = Game.now()
+			if Game.stars() == 0:
+				Game.crime(1.0, "Assaulting an officer")
+		Net.npc_damage(self, amount, pos)
+		return
 	if pos is Vector3 and amount < 60.0:
 		model.splatter(pos, Vector3.ZERO, 2)
 	health -= amount
@@ -380,6 +404,8 @@ func take_damage(amount: float, src: Node, pos = null) -> void:
 	if health <= 0.0:
 		_die(src)
 		_gore(amount, src, pos)
+		if net_key != "":
+			Net.npc_died(self, amount, pos)
 	elif not is_cop:
 		panic(src.global_position if src is Node3D else global_position)
 
@@ -418,6 +444,35 @@ func _die(src: Node) -> void:
 		cash = 0
 	await get_tree().create_timer(30.0).timeout
 	queue_free()
+
+
+# ---------------------------------------------------------------- online copies
+
+func net_set(pos: Vector3, yaw: float, spd: float, flags: int) -> void:
+	_net_pos = pos
+	_net_yaw = yaw
+	_net_spd = spd
+	model.aiming = flags & 1 != 0
+	model.hands_up = flags & 2 != 0
+
+
+func _net_follow(delta: float) -> void:
+	if global_position.distance_to(_net_pos) > 8.0:
+		global_position = _net_pos
+	else:
+		global_position = global_position.lerp(_net_pos, clampf(12.0 * delta, 0.0, 1.0))
+	model.rotation.y = lerp_angle(model.rotation.y, _net_yaw, clampf(12.0 * delta, 0.0, 1.0))
+	if Game.player and global_position.distance_squared_to(Game.player_body().global_position) < 70.0 * 70.0:
+		model.animate(_net_spd, delta)
+
+
+## The other player's computer says this officer is down.
+func net_die(amount: float, pos) -> void:
+	health = 0.0
+	_die(null)
+	_gore(amount, null, pos)
+	if Game.now() - _hit_by_me_t < 3.0:
+		Game.crime(1.5, "Officer down!")
 
 
 ## What comes off when someone dies, depending on what killed them.

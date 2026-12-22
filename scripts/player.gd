@@ -268,7 +268,7 @@ func _shoot(w: Dictionary) -> void:
 		# Holding the trigger down: the muzzle climbs and the shots spread out
 		_burst += 1
 		spread *= 1.0 + minf(_burst, 12) * 0.25
-		Game.cam_rig.pitch = clampf(Game.cam_rig.pitch + 0.004, -1.35, 0.7)
+		Game.cam_rig.pitch = clampf(Game.cam_rig.pitch + 0.004, Game.cam_rig.PITCH_DOWN, Game.cam_rig.PITCH_UP)
 	if w.clip > 0:
 		w.loaded -= 1
 		if w.loaded <= 0:
@@ -524,7 +524,7 @@ func _try_enter() -> void:
 
 ## A car someone (traffic or police) is driving, and not stopped.
 func _moving_driven(v: Node3D) -> bool:
-	var d = v.get("driver")
+	var d = v.ai_drv() if v.has_method("ai_drv") else v.get("driver")
 	return (d == "ai" or d == "police") and absf(v.speed) > HIJACK_SPEED
 
 

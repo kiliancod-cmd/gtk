@@ -8,6 +8,7 @@ extends Node
 const Police = preload("res://scripts/police.gd")
 const Car = preload("res://scripts/car.gd")
 const Model = preload("res://scripts/car_model.gd")
+const HeliT = preload("res://scripts/heli.gd")
 
 var main: Node
 var shots := false
@@ -48,6 +49,8 @@ func _ready() -> void:
 		await _villa(p)
 	elif only == "planes":
 		await _new_planes(p)
+	elif only == "aim":
+		await _aim_up(p)
 	elif only == "":
 		await _everything(p)
 	# Put the real rank back the way it was
@@ -74,6 +77,7 @@ func _everything(p) -> void:
 	await _country(p)
 	await _villa(p)
 	await _new_planes(p)
+	await _aim_up(p)
 
 
 func _ranks(p) -> void:
@@ -519,6 +523,44 @@ func _day_night(p) -> void:
 	Game.clock = 10.0
 
 
+# ---------------------------------------------------------------- aiming up at a helicopter
+
+func _aim_up(p) -> void:
+	_robber(p)
+	p.add_weapon("ar15", 60)
+	p.global_position = Vector3(560, 0.3, 250)
+	await _wait(0.4)
+	var h := HeliT.new()
+	h.position = p.global_position + Vector3(0, 30, -12)
+	main.add_child(h)
+	await _wait(0.3)
+	h.set_physics_process(false)     # hanging there, for the test
+	h.global_position = p.global_position + Vector3(0, 30, -12)
+	var eye: Vector3 = p.global_position + Vector3.UP * 1.6
+	var to: Vector3 = h.global_position + Vector3.UP * 0.8 - eye
+	var want := atan2(to.y, Vector2(to.x, to.z).length())
+	Game.cam_rig.yaw = atan2(-to.x, -to.z)
+	# Turn the view up with the mouse, as a player would, as far as it goes
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	for i in 30:
+		var e := InputEventMouseMotion.new()
+		e.relative = Vector2(0, -60.0 * (-1.0 if Game.opt("invert_y") else 1.0))
+		Game.cam_rig._unhandled_input(e)
+	var top: float = Game.cam_rig.pitch
+	Game.cam_rig.pitch = minf(want, top)
+	await _wait(0.5)
+	if shots:
+		await _shot("139_aim_at_heli")
+	var h0: float = h.health
+	var hits := 0
+	for i in 12:
+		p._shoot(p.weapon())
+		await _wait(0.15)
+	print("[r12] aiming up: the mouse goes up to %d deg (the helicopter is %d deg up); 12 shots took the helicopter from %d to %d" % [int(rad_to_deg(top)), int(rad_to_deg(want)), int(h0), int(h.health)])
+	h.queue_free()
+	Game.cam_rig.pitch = -0.25
+
+
 # ---------------------------------------------------------------- the two new planes
 
 func _new_planes(p) -> void:
@@ -530,7 +572,7 @@ func _new_planes(p) -> void:
 	print("[r12] plane shop: '%s' | %s" % [p.hint(), Game.story.panel().replace("\n", " | ")])
 	Game.money = 200000
 	var bought: Array = []
-	for k in [3, 4]:
+	for k in [0, 3, 4]:
 		var v = es.buy_plane(k)
 		bought.append(v)
 		await _wait(0.4)

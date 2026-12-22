@@ -20,7 +20,7 @@ const SCHEMES := [
 ## The planes for sale: name, paint scheme, price, engine power, body
 ## (0 high wing, 1 biplane, 2 twin), and a word about it.
 const TYPES := [
-	["Trainer", 3, 18000, 0.9, 0, "gentle"],
+	["Trainer", 3, 18000, 1.1, 0, "gentle"],
 	["Tourer", 1, 25000, 1.0, 0, ""],
 	["Sport", 2, 40000, 1.3, 0, "faster"],
 	["Stunt", 5, 32000, 1.12, 1, "biplane: rolls and loops"],

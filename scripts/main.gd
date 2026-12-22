@@ -395,9 +395,11 @@ func _maintain() -> void:
 	var pp := _focus()
 	var peds := 0
 	for n in get_tree().get_nodes_in_group("npc"):
-		if n.role == "clerk" or n.role == "suspect" or n.role == "soldier" or n.role == "dealer":
-			continue
+		if n.role == "clerk" or n.role == "suspect" or n.role == "soldier" or n.role == "dealer" or n.net_puppet:
+			continue     # (copies of other players' officers: theirs to remove)
 		var d: float = n.global_position.distance_to(pp)
+		if n.net_key != "":
+			d = minf(d, Net.nearest_other(n.global_position)[1])   # one of ours someone else can see
 		if d > 150.0 and not (n.is_cop and n.state == "chase"):
 			n.queue_free()
 		elif not n.dead and not n.is_cop:
@@ -409,7 +411,24 @@ func _maintain() -> void:
 		if v.has_method("is_plane") or v.has_method("is_tank"):
 			continue
 		var d: float = v.global_position.distance_to(pp)
-		if v == player.vehicle or v.net_key != "" or v.has_meta("keep"):
+		if v == player.vehicle:
+			continue
+		if v.net_key != "" and Net.active:
+			if v.net_puppet:
+				if v.get("net_ai_drv") == "ai" and d < 180.0:
+					cars += 1     # someone else's traffic, around us
+			elif v.has_meta("ai_shared") and v.has_method("is_car") and v.net_owner == Net.my_id():
+				# Our traffic and police: gone once nobody's near, handed over
+				# when it has driven off towards another player
+				var other: Array = Net.nearest_other(v.global_position)
+				if d > 180.0 and other[1] > 180.0 and (v.driver == "ai" or v.driver == "none" or v.wrecked):
+					v.queue_free()
+				elif d > 150.0 and other[1] < Net.HAND_OVER and not v.wrecked and (v.driver == "ai" or v.driver == "none"):
+					Net.give(v, other[0])
+				elif v.driver == "ai" and d < 180.0:
+					cars += 1
+			continue
+		if v.net_key != "" or v.has_meta("keep"):
 			continue
 		if d > 180.0 and (v.driver == "ai" or v.driver == "none" or v.wrecked):
 			v.queue_free()

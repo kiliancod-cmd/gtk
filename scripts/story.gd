@@ -382,12 +382,13 @@ func vehicle_interact() -> bool:
 func entering(v: Node3D) -> void:
 	if Net.my_team != "robber":
 		return
-	if v.get("driver") == "ai" and police_see(v.global_position):
+	var drv = v.ai_drv() if v.has_method("ai_drv") else v.get("driver")   # (someone else's traffic, online)
+	if drv == "ai" and police_see(v.global_position):
 		seen("Carjacking", v.global_position)
 	var me := Net.my_id()
 	var mine: bool = v.get_meta("owner", -1) == me or v.get_meta("taken", -1) == me
 	var plane := v.has_method("is_plane") and not v.has_method("is_jet")
-	if v.get("driver") == "ai" or v.get("driver") == "police":
+	if drv == "ai" or drv == "police":
 		v.set_meta("stolen", true)     # carjacked (car.gd reports it)
 	if v.has_meta("price"):
 		sold(v)
